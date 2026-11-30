@@ -356,3 +356,51 @@ def test_sqlite_abbreviation_search_and_reclassify_cleans_njt_artifacts(tmp_path
     assert [i.item_key for i in db.query_items(search="1991.Évi gepjarműadó")] == [it_gjt.item_key]
     assert [i.item_key for i in db.query_items(search="Gjt")] == [it_gjt.item_key]
     assert [i.item_key for i in db.query_items(search="Art")] == [it_art.item_key]
+
+
+def test_comment_alerts_and_mark_read_flow(tmp_path: Path):
+    db = Database(tmp_path / "comment_alerts.db")
+    clf = TaxClassifier()
+    src = SourceConfig(id="parlament_hu", name="Országgyűlés", adapter="parlament", url="https://www.parlament.hu/", jurisdiction="HU")
+    it = clf.enrich_candidate(
+        RawCandidate(
+            title="T/12345 Egyes adótörvények módosítása",
+            url="https://www.parlament.hu/iromanyok/T_12345",
+            summary="SZJA és ÁFA változások 2027-től.",
+        ),
+        src,
+    )
+    assert it is not None
+    db.upsert_items([it])
+
+    alice = db.create_user("alice", "secret123", "Alice", is_admin=True)
+    bob = db.create_user("bob", "secret123", "Bob", is_admin=False)
+
+    c1 = db.add_comment(it.item_key, "Nézzük át az ÁFA részt!", user_id=alice["id"], author_name="Alice")
+    assert c1 is not None
+
+    # Alice a saját megjegyzését automatikusan olvasottnak látja
+    alice_alerts = db.get_comment_alerts(viewer_user_id=alice["id"])
+    assert alice_alerts["unread_count"] == 0
+    assert db.get_stats(user_id=alice["id"])["unread_comments_count"] == 0
+
+    # Bob 1 olvasatlan megjegyzést kap
+    bob_alerts = db.get_comment_alerts(viewer_user_id=bob["id"])
+    assert bob_alerts["unread_count"] == 1
+    assert bob_alerts["comments"][0]["is_unread"] is True
+    assert bob_alerts["comments"][0]["item_key"] == it.item_key
+    assert db.get_stats(user_id=bob["id"])["unread_comments_count"] == 1
+
+    # Bob megjelöli olvasottnak -> 0 olvasatlan
+    marked = db.mark_comments_read(viewer_user_id=bob["id"], comment_id=c1["id"])
+    assert marked == 1
+    assert db.get_comment_alerts(viewer_user_id=bob["id"])["unread_count"] == 0
+    assert db.get_stats(user_id=bob["id"])["unread_comments_count"] == 0
+
+    # Lokális egyfelhasználós mód (user_id=None) -> új megjegyzés látszik és olvasottnak jelölhető
+    c2 = db.add_comment(it.item_key, "Külső megjegyzés", user_id=alice["id"], author_name="Alice")
+    assert c2 is not None
+    local_alerts = db.get_comment_alerts(viewer_user_id=None)
+    assert local_alerts["unread_count"] >= 1
+    db.mark_comments_read(viewer_user_id=None)
+    assert db.get_comment_alerts(viewer_user_id=None)["unread_count"] == 0

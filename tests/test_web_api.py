@@ -217,3 +217,63 @@ def test_web_search_hungarian_case_and_effective_changes_filter(tmp_path: Path):
     assert eff_items[0]["effective_date"] == "2027-01-01"
     assert eff_items[0]["effective_status"] == "upcoming"
     assert r_eff.get_json()["stats"]["upcoming_changes_count"] == 1
+
+
+def test_comment_alerts_api_and_ci_binary_flags(tmp_path: Path):
+    from ado_agent.classifier import TaxClassifier
+    from ado_agent.models import RawCandidate
+
+    client, cfg, db = _test_client(tmp_path)
+
+    # Főoldalon szerepel a Megjegyzések felső menüpont
+    home_html = client.get("/").get_data(as_text=True)
+    assert 'id="btn-comments-alert"' in home_html
+    assert 'id="modal-comments"' in home_html
+
+    # Egy elem felvétele és egy másik szerző megjegyzése -> olvasatlan riasztás
+    net_src = next(s for s in cfg.sources if s.id == "net_jogtar_hu")
+    it = TaxClassifier().enrich_candidate(
+        RawCandidate(
+            title="2007. évi CXXVII. törvény az általános forgalmi adóról",
+            url="https://net.jogtar.hu/jogszabaly?docid=a0700127.tv",
+            summary="ÁFA és e-nyugta szabályok 2027.01.01-től.",
+        ),
+        net_src,
+    )
+    assert it is not None
+    db.upsert_items([it])
+    colleague = db.create_user("kollega", "pass1234", "Kolléga", is_admin=False)
+    added = db.add_comment(
+        it.item_key,
+        "Kérlek nézd meg a 2027-es e-nyugta hatályát!",
+        user_id=colleague["id"],
+        author_name="Kolléga",
+    )
+    assert added is not None
+
+    r_state = client.get("/api/state")
+    assert r_state.status_code == 200
+    state_json = r_state.get_json()
+    assert state_json["comment_alerts"]["unread_count"] == 1
+    assert state_json["stats"]["unread_comments_count"] == 1
+
+    r_alerts = client.get("/api/comments/alerts")
+    assert r_alerts.status_code == 200
+    alerts_json = r_alerts.get_json()
+    assert alerts_json["unread_count"] == 1
+    assert alerts_json["comments"][0]["id"] == added["id"]
+    assert alerts_json["comments"][0]["is_unread"] is True
+
+    r_mark = client.post("/api/comments/alerts/read", json={"comment_id": added["id"]})
+    assert r_mark.status_code == 200
+    assert r_mark.get_json()["unread_count"] == 0
+
+    r_alerts_after = client.get("/api/comments/alerts")
+    assert r_alerts_after.get_json()["unread_count"] == 0
+
+    # GitHub Actions workflow ellenőrzi a bináris kerék kényszerítést (Windows lxml build hiba ellen)
+    wf_text = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "build.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "--only-binary lxml,curl-cffi" in wf_text
+    assert "--prefer-binary" in wf_text

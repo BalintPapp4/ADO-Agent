@@ -231,3 +231,31 @@ def test_hungarian_search_statutory_abbreviations_and_compact_queries():
     assert match_hungarian_search("A hírtelevízió adása", "Hrt") is False
     assert match_hungarian_search("A Hvt. szerinti kötelezettség", "Hvt") is True
     assert match_hungarian_search("A miniszter hívta össze az ülést", "Hvt") is False
+
+
+def test_timeline_states_and_t_modosito_classification():
+    from datetime import date
+    from ado_agent.classifier import extract_timeline_states, match_hungarian_search
+
+    tl = extract_timeline_states(
+        "2007. évi CXXVII. törvény (Áfa tv.)",
+        "Időállapotok: 2024.01.01-től hatályos, 2025.07.01., 2027.01.01-től hatályos, 2028. január 1-jétől hatályos.",
+        today=date(2026, 11, 26),
+    )
+    assert tl["past"] == ["2025-07-01", "2024-01-01"]
+    assert tl["future"] == ["2027-01-01", "2028-01-01"]
+
+    clf = TaxClassifier()
+    res = clf.classify(
+        title="T/12345/6 T-módosító javaslat az egyes adótörvények módosításáról",
+        summary="A személyi jövedelemadó és az áfa szabályait érintő módosító javaslat.",
+    )
+    assert res.relevant is True
+    assert res.is_bill is True
+    assert res.document_ref == "T/12345/6"
+    assert match_hungarian_search(
+        "T/12345/6 Egyes adótörvények módosítása", "t/"
+    ) is True
+    assert match_hungarian_search(
+        "T/12345/6 Egyes adótörvények módosítása", "t-modosito"
+    ) is True

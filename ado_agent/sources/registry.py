@@ -13,11 +13,13 @@ from .nav import NavAdapter
 from .netjogtar import NetJogtarAdapter
 from .njt import NjtAdapter
 from .parlament import ParlamentAdapter
+from .ujjogtar import UjJogtarAdapter
 
 ADAPTER_MAP: dict[str, type[BaseSourceAdapter]] = {
     "parlament": ParlamentAdapter,
     "kormany": KormanyAdapter,
     "netjogtar": NetJogtarAdapter,
+    "ujjogtar": UjJogtarAdapter,
     "njt": NjtAdapter,
     "nav": NavAdapter,
     "magyarkozlony": MagyarKozlonyAdapter,
@@ -32,7 +34,9 @@ def build_adapter(source: SourceConfig, fetcher: HttpFetcher) -> BaseSourceAdapt
     adapter_key = (source.adapter or "web").lower()
     if adapter_key in ("web", "rss"):
         low_url = (source.url or "").lower()
-        if "net.jogtar.hu" in low_url:
+        if "uj.jogtar.hu" in low_url:
+            adapter_key = "ujjogtar"
+        elif "net.jogtar.hu" in low_url:
             adapter_key = "netjogtar"
         elif "njt.jog.gov.hu" in low_url or "njt.hu" in low_url:
             adapter_key = "njt"

@@ -374,6 +374,7 @@ def create_app(
                 "scan_status": coordinator.get_status(),
                 "latest_run": db.get_latest_scan_run(),
                 "stats": db.get_stats(user_id=uid),
+                "comment_alerts": db.get_comment_alerts(viewer_user_id=uid),
                 "categories": get_category_catalog(),
                 "sources": [s.to_dict() for s in config.sources],
                 "custom_keywords": config.custom_keywords,
@@ -468,6 +469,23 @@ def create_app(
         if not deleted:
             return jsonify({"error": "A megjegyzés nem található."}), 404
         return jsonify({"ok": True}), 200
+
+    @app.get("/api/comments/alerts")
+    def api_get_comment_alerts() -> Response:
+        user = get_current_user()
+        uid = user["id"] if user else None
+        return jsonify(db.get_comment_alerts(viewer_user_id=uid))
+
+    @app.post("/api/comments/alerts/read")
+    def api_mark_comment_alerts_read() -> Response:
+        user = get_current_user()
+        uid = user["id"] if user else None
+        body = request.get_json(silent=True) or {}
+        cid = body.get("comment_id")
+        comment_id = int(cid) if cid is not None else None
+        marked = db.mark_comments_read(viewer_user_id=uid, comment_id=comment_id)
+        alerts = db.get_comment_alerts(viewer_user_id=uid)
+        return jsonify({"ok": True, "marked": marked, **alerts})
 
     # ---------------- Források, Beállítások, Export ----------------
 

@@ -345,12 +345,16 @@ CATEGORY_RULES: tuple[CategoryRule, ...] = (
 # Törvényjavaslat / jogalkotási jelzők (bónusz pontszám és "Törvényjavaslat" jelölés)
 BILL_PATTERNS: tuple[str, ...] = (
     r"\btörvényjavaslat\w*\b",
+    r"\btörvénymódosít\w*\b",
     r"\btörvénytervezet\w*\b",
     r"\bjogszabálytervezet\w*\b",
     r"\btársadalmi\s+egyeztetés\w*\b",
     r"\bmódosításáról\s+szóló\b",
+    r"\bmódosító\s+(?:javaslat\w*|indítvány\w*)\b",
+    r"\bzárószavazás\s+előtti\s+módosít\w*\b",
+    r"\bt[-\s]?módosít\w*\b",
     r"\bországgyűlési\s+iromány\w*\b",
-    r"\b[THKJB]/\d{3,6}(?:/\d+)?\b",
+    r"\b[THKJB]/\d{2,6}(?:/\d+)?\b",
     r"\bcom\s*\(\s*\d{4}\s*\)\s*\d+\b",
     r"\bproposal\s+for\s+a\s+(?:council\s+)?(?:directive|regulation|decision)\b",
     r"\bdraft\s+(?:law|bill|directive|regulation)\b",
@@ -381,7 +385,7 @@ VAT_CONTEXT_RE = re.compile(
 
 # EU dokumentumazonosító vagy magyar T/xxxxx irományszám kinyerése
 DOC_REF_RE = re.compile(
-    r"\b([THKJB]/\d{3,6}(?:/\d+)?|COM\s*\(\d{4}\)\s*\d+|\d{4}\.\s*évi\s+[IVXLCDM]+\.\s*(?:törvény|tv\.?)|\d{1,4}/\d{4}\.\s*\([^)]+\)\s*Korm\.\s*rendelet)\b",
+    r"\b([THKJB]/\d{2,6}(?:/\d+)?|COM\s*\(\d{4}\)\s*\d+|\d{4}\.\s*évi\s+[IVXLCDM]+\.\s*(?:törvény|tv\.?)|\d{1,4}/\d{4}\.\s*\([^)]+\)\s*Korm\.\s*rendelet)\b",
     re.IGNORECASE,
 )
 
@@ -465,6 +469,15 @@ def match_hungarian_search(haystack: str, needle: str) -> bool:
     n_raw = strip_accents((needle or "").lower()).strip()
     if not n_raw:
         return True
+
+    # T-s módosítók / T/ irományok célzott keresése (pl. "T/", "T-s", "T-módosító")
+    if n_raw in {"t/", "t-s", "t-modosito", "t-modositok", "t-javaslat"}:
+        return bool(
+            re.search(
+                r"\bt/\d{2,6}|\bt[- ]?modosit|\btorvenymodosit|\btorvenyjavaslat|\bmodosito javaslat",
+                h_raw,
+            )
+        )
 
     h_fold = re.sub(r"[-–—_/]+", " ", h_raw)
     n_fold = re.sub(r"[-–—_/]+", " ", n_raw)
@@ -664,6 +677,56 @@ def compute_effective_status(effective_date: str, today: date | None = None) -> 
     if (ref_today - eff) <= timedelta(days=60):
         return "in_force"
     return ""
+
+
+_TIMELINE_PAST_CUE_RE = re.compile(
+    r"(?:korábbi|időállapot|hatályos|hatályba|hatályon\s+kívül|megszűnt|változat|előzmény|"
+    r"visszamenőleg|eredeti\s+szöveg|módosította|időszak|ettől|eddig)",
+    re.IGNORECASE,
+)
+
+
+def extract_timeline_states(
+    title: str,
+    summary: str = "",
+    today: date | None = None,
+) -> dict[str, list[str]]:
+    """Kinyeri a jogszabály korábbi (visszamenőleges) és jövőbeli hatályos dátumait (időállapotok)."""
+    ref_today = today or date.today()
+    clean_text = strip_nav_boilerplate(f"{normalize_whitespace(title)} {normalize_whitespace(summary)}")
+    if not clean_text:
+        return {"past": [], "future": []}
+
+    past_dates: set[date] = set()
+    future_dates: set[date] = set()
+
+    def consider(d: date | None, start: int, end: int) -> None:
+        if d is None:
+            return
+        ctx = clean_text[max(0, start - 55) : min(len(clean_text), end + 55)]
+        if d > ref_today and (_EFFECTIVE_CONTEXT_RE.search(ctx) or _LEGISLATIVE_CHANGE_CUE_RE.search(clean_text)):
+            future_dates.add(d)
+        elif d < ref_today and _TIMELINE_PAST_CUE_RE.search(ctx):
+            past_dates.add(d)
+
+    for m in _NUM_DATE_RE.finditer(clean_text):
+        consider(_safe_date(int(m.group(1)), int(m.group(2)), int(m.group(3))), m.start(), m.end())
+
+    for m in _HU_MONTH_DATE_RE.finditer(clean_text):
+        month_num = _MONTH_MAP.get(strip_accents(m.group(2).lower()))
+        if month_num:
+            day_num = int(m.group(3)) if m.group(3) else 1
+            consider(_safe_date(int(m.group(1)), month_num, day_num), m.start(), m.end())
+
+    for m in _EN_DMY_DATE_RE.finditer(clean_text):
+        month_num = _MONTH_MAP.get(m.group(2).lower())
+        if month_num:
+            consider(_safe_date(int(m.group(3)), month_num, int(m.group(1))), m.start(), m.end())
+
+    return {
+        "past": [d.isoformat() for d in sorted(past_dates, reverse=True)[:4]],
+        "future": [d.isoformat() for d in sorted(future_dates)[:4]],
+    }
 
 
 _CHANGE_SENTENCE_CUE_RE = re.compile(
@@ -1033,6 +1096,11 @@ class TaxClassifier:
         item_key = compute_item_key(source.id, candidate.url, title)
         content_hash = compute_content_hash(title, summary, candidate.published_at, status_label)
 
+        raw_meta = dict(candidate.raw_metadata or {})
+        timeline = extract_timeline_states(title, summary, today=today)
+        if timeline["past"] or timeline["future"]:
+            raw_meta["timeline"] = timeline
+
         return LegislativeItem(
             item_key=item_key,
             title=title,
@@ -1053,7 +1121,7 @@ class TaxClassifier:
             effective_date=eff_date,
             effective_status=eff_status,
             change_summary=merged_changes[:5],
-            raw_metadata=candidate.raw_metadata,
+            raw_metadata=raw_meta,
         )
 
 

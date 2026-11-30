@@ -100,6 +100,18 @@ def get_default_sources() -> list[SourceConfig]:
             is_builtin=True,
         ),
         SourceConfig(
+            id="uj_jogtar_hu",
+            name="Új Jogtár (uj.jogtar.hu)",
+            adapter="ujjogtar",
+            url="https://uj.jogtar.hu/",
+            extra_urls=[],
+            jurisdiction="HU",
+            description="Wolters Kluwer Új Jogtár — gyors keresés, jövőbeli és korábbi (visszamenőleges) hatályos időállapotok követése.",
+            badge_color="#0d9488",
+            enabled=True,
+            is_builtin=True,
+        ),
+        SourceConfig(
             id="njt_hu",
             name="Nemzeti Jogszabálytár (njt.jog.gov.hu)",
             adapter="njt",

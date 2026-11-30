@@ -65,6 +65,18 @@ MOCK_NETJOGTAR_LAW_HTML = """
 </html>
 """
 
+MOCK_UJJOGTAR_HTML = """
+<html>
+<head><title>Új Jogtár</title></head>
+<body>
+  <div id="root">
+    <a href="/jogszabaly?docid=A0700127.TV">2007. évi CXXVII. törvény az általános forgalmi adóról (Áfa tv.)</a>
+    <p>Időállapotok: 2025.01.01-től hatályos szöveg, 2026.07.01., 2027.07.01-től hatályos jövőbeli változat.</p>
+  </div>
+</body>
+</html>
+"""
+
 MOCK_NJT_SPA_HTML = """
 <html>
 <head><title>Nemzeti Jogszabálytár</title></head>
@@ -120,6 +132,8 @@ def _mock_handler(request: httpx.Request) -> httpx.Response:
         if "docid=" in url:
             return httpx.Response(200, text=MOCK_NETJOGTAR_LAW_HTML, headers={"content-type": "text/html; charset=utf-8"})
         return httpx.Response(200, text="<html><body><a href='/hirek/1'>ÁFA tv. frissítés 2026</a></body></html>", headers={"content-type": "text/html"})
+    if "uj.jogtar.hu" in url:
+        return httpx.Response(200, text=MOCK_UJJOGTAR_HTML, headers={"content-type": "text/html; charset=utf-8"})
     if "njt.jog.gov.hu" in url or "njt.hu" in url:
         return httpx.Response(200, text=MOCK_NJT_SPA_HTML, headers={"content-type": "text/html; charset=utf-8"})
     if "nav.gov.hu" in url:
@@ -141,9 +155,9 @@ def test_full_scanner_across_all_builtin_sources(tmp_path: Path):
 
     summary = scanner.run_scan()
 
-    assert summary.total_sources == 7  # 7 alapértelmezett aktív forrás
+    assert summary.total_sources == 8  # 8 alapértelmezett aktív forrás (uj.jogtar.hu-val bővülve)
     assert summary.failed_sources == 0
-    assert summary.total_matched >= 7
+    assert summary.total_matched >= 8
     assert summary.new_items == summary.total_matched
 
     items = db.query_items()
@@ -151,6 +165,7 @@ def test_full_scanner_across_all_builtin_sources(tmp_path: Path):
     assert "parlament_hu" in source_ids
     assert "kormany_hu" in source_ids
     assert "net_jogtar_hu" in source_ids
+    assert "uj_jogtar_hu" in source_ids
     assert "njt_hu" in source_ids
     assert "nav_gov_hu" in source_ids
     assert "magyar_kozlony" in source_ids
@@ -320,6 +335,9 @@ def test_app_config_migrates_legacy_njt_and_preserves_custom_sources(tmp_path: P
     assert by_id["adozona_hu"].enabled is True
     assert by_id["parlament_hu"].url == "https://www.parlament.hu/iromanyok-lekerdezese"
     assert "https://www.parlament.hu/" in by_id["parlament_hu"].extra_urls
+    assert "uj_jogtar_hu" in by_id
+    assert by_id["uj_jogtar_hu"].adapter == "ujjogtar"
+    assert by_id["uj_jogtar_hu"].enabled is True
     assert "custom_nav_test" in by_id
     assert loaded.custom_keywords == ["gépjárműadó"]
 
@@ -410,3 +428,97 @@ def test_adozona_403_google_news_fallback_and_custom_netjogtar_gjt(tmp_path: Pat
     assert len(njt_items) == 1
     assert "Ugrás a keresőre" not in njt_items[0].summary
     assert not any(c.startswith("4.)") for c in njt_items[0].change_summary)
+
+
+def test_uj_jogtar_timeline_and_t_modosito_sources(tmp_path: Path):
+    parlament_tm_html = """
+    <html><body>
+      <table>
+        <tr>
+          <td><a href="/iromanyok/T_12345_14">T/12345/14</a></td>
+          <td>Módosító javaslat az egyes adótörvények (SZJA, ÁFA) módosításáról</td>
+          <td>2026.11.24.</td>
+        </tr>
+        <tr>
+          <td><a href="/iromanyok/T_987">T/987</a></td>
+          <td>T-módosító a gépjárműadó és cégautóadó szabályairól</td>
+          <td>2026.11.25.</td>
+        </tr>
+      </table>
+    </body></html>
+    """
+    kozlony_tm_html = """
+    <html><body>
+      <div class="list">
+        <a href="/kozlony/t-12345-adotorveny">T/12345 módosító javaslat — Egyes adótörvények módosítása</a>
+        <span>2026.11.25.</span>
+      </div>
+    </body></html>
+    """
+    ujjogtar_spa_html = """
+    <html><head><title>Új Jogtár</title></head><body><div id="root"></div></body></html>
+    """
+    ujjogtar_ssr_html = """
+    <html><head><title>1991. évi LXXXII. törvény - Új Jogtár</title></head><body>
+      <h1>1991. évi LXXXII. törvény a gépjárműadóról (Gjt.)</h1>
+      <p>Időállapotok: 2024.01.01-től, 2025.07.01-től hatályos szöveg és 2027.01.01-től hatályos jövőbeli változás.</p>
+    </body></html>
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "parlament.hu" in url:
+            return httpx.Response(200, text=parlament_tm_html, headers={"content-type": "text/html; charset=utf-8"})
+        if "magyarkozlony.hu" in url:
+            return httpx.Response(200, text=kozlony_tm_html, headers={"content-type": "text/html; charset=utf-8"})
+        if "uj.jogtar.hu" in url:
+            if "99100082" in url:
+                return httpx.Response(200, text=ujjogtar_ssr_html, headers={"content-type": "text/html; charset=utf-8"})
+            return httpx.Response(200, text=ujjogtar_spa_html, headers={"content-type": "text/html; charset=utf-8"})
+        return httpx.Response(404, text="Not found")
+
+    from ado_agent.models import SourceConfig
+
+    selected = [
+        s for s in get_default_sources() if s.id in ("parlament_hu", "magyar_kozlony", "uj_jogtar_hu")
+    ]
+    selected.append(
+        SourceConfig(
+            id="uj_jogtar_gjt",
+            name="Új Jogtár Gjt.",
+            adapter="web",  # URL alapú automatikus irányítás UjJogtarAdapterre!
+            url="https://uj.jogtar.hu/jogszabaly?docid=99100082.tv",
+            jurisdiction="HU",
+            enabled=True,
+            is_builtin=False,
+        )
+    )
+    cfg = AppConfig(data_dir=tmp_path, sources=selected)
+    db = Database(cfg.db_path)
+    scanner = TaxScanner(cfg, db, fetcher=HttpFetcher(client=httpx.Client(transport=httpx.MockTransport(handler))))
+    summary = scanner.run_scan()
+    assert summary.failed_sources == 0
+
+    parl_items = db.query_items(source_id="parlament_hu")
+    parl_refs = {i.document_ref for i in parl_items}
+    assert "T/12345/14" in parl_refs
+    assert "T/987" in parl_refs
+    assert all(i.is_bill for i in parl_items)
+
+    kozlony_items = db.query_items(source_id="magyar_kozlony")
+    assert len(kozlony_items) >= 1
+    assert all(i.document_ref == "T/12345" and i.is_bill for i in kozlony_items)
+
+    # Keresés 'T/' és 't-modosito' kulcsszóval
+    assert len(db.query_items(search="T/12345")) >= 2
+    assert len(db.query_items(search="t-modosito")) >= 2
+
+    # Új Jogtár SPA fallback + SSR időállapotok
+    uj_spa_items = db.query_items(source_id="uj_jogtar_hu")
+    assert len(uj_spa_items) >= 10
+    uj_ssr_items = db.query_items(source_id="uj_jogtar_gjt")
+    assert len(uj_ssr_items) == 1
+    tl = uj_ssr_items[0].raw_metadata.get("timeline") or {}
+    assert "2024-01-01" in tl.get("past", [])
+    assert "2025-07-01" in tl.get("past", [])
+    assert "2027-01-01" in tl.get("future", [])
