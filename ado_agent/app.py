@@ -54,6 +54,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Eredmények exportálása fájlba (.xlsx, .csv, .html, .md, .json).",
     )
     parser.add_argument(
+        "--module",
+        type=str,
+        default="",
+        choices=["", "ado", "kontrolling"],
+        help="Modul szűrése CLI exportáláskor (ado vagy kontrolling).",
+    )
+    parser.add_argument(
         "--list-sources",
         action="store_true",
         help="Konfigurált források listázása és kilépés.",
@@ -100,7 +107,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Konfigurált források ({len(config.sources)}):")
         for src in config.sources:
             status = "AKTÍV" if src.enabled else "kikapcsolva"
-            print(f"  - [{src.jurisdiction}] {src.id:18s} ({status}) -> {src.url}")
+            mods = ",".join(src.modules or ["ado"])
+            print(f"  - [{src.jurisdiction}|{mods}] {src.id:18s} ({status}) -> {src.url}")
         return 0
 
     if args.scan or args.export:
@@ -123,12 +131,13 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.export:
             fmt = args.export.suffix.lstrip(".").lower() or "xlsx"
-            items = db.query_items()
+            items = db.query_items(module=args.module)
             out_path = write_export_file(
                 fmt=fmt,
                 output_path=args.export,
                 items=items,
                 latest_run=db.get_latest_scan_run(),
+                module=args.module or "ado",
             )
             print(f"Export elkészült ({len(items)} tétel): {out_path}")
         return 0

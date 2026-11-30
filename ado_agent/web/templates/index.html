@@ -3,21 +3,42 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ app_name }} — Magyar & EU Adózási Törvényjavaslat-figyelő</title>
+  <title>{{ app_name }} — {{ 'Számvitel, IFRS, ESG & Kontrolling Figyelő' if active_module == 'kontrolling' else 'Magyar & EU Adózási Törvényjavaslat-figyelő' }}</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="module-{{ active_module or 'ado' }}"
+      data-module="{{ active_module or 'ado' }}"
+      data-auth="{{ '1' if auth_enabled else '0' }}"
+      data-admin="{{ '1' if (not auth_enabled or (current_user and current_user.is_admin)) else '0' }}">
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <div class="logo-badge">ADÓ</div>
+        <div class="logo-badge">{{ 'KTR' if active_module == 'kontrolling' else 'ADÓ' }}</div>
         <div>
-          <h1>{{ app_name }} <span class="ver">v{{ version }}</span></h1>
-          <p class="subtitle">Magyar &amp; EU adózási törvényjavaslatok • Robin Hood adó • SZJA • ÁFA</p>
+          <div class="brand-title-row">
+            <h1>{{ app_name }} <span class="ver">v{{ version }}</span></h1>
+            <span class="module-pill module-pill-{{ active_module or 'ado' }}">
+              {{ 'Kontrolling modul' if active_module == 'kontrolling' else 'Adó modul' }}
+            </span>
+          </div>
+          <p class="subtitle">
+            {% if active_module == 'kontrolling' %}
+              Magyar &amp; EU számvitel • IFRS • ESG / CSRD • Bér &amp; Munkaügy • MNB &amp; KSH
+            {% else %}
+              Magyar &amp; EU adózási törvényjavaslatok • Robin Hood adó • SZJA • ÁFA
+            {% endif %}
+          </p>
         </div>
       </div>
 
       <div class="topbar-actions">
+        {% if not auth_enabled or (allowed_modules and allowed_modules|length > 1) %}
+          <nav class="module-switcher" aria-label="Modul váltása">
+            <a href="/ado" class="mod-switch-btn {% if active_module != 'kontrolling' %}active{% endif %}">Adó Agent</a>
+            <a href="/kontrolling" class="mod-switch-btn {% if active_module == 'kontrolling' %}active{% endif %}">Kontrolling</a>
+          </nav>
+        {% endif %}
+
         <button id="btn-scan" class="btn btn-primary" type="button">
           <span class="btn-icon">⟳</span> Ellenőrzés most
         </button>
@@ -42,13 +63,14 @@
           💬 Megjegyzések <span id="comments-alert-badge" class="alert-badge hidden">0</span>
         </button>
         <button id="btn-settings" class="btn btn-secondary" type="button">
-          ⚙ Kulcsszavak &amp; Ütemezés
+          ⚙ Kulcsszavak &amp; Beállítások
         </button>
 
         {% if auth_enabled and current_user %}
           {% if current_user.is_admin %}
             <button id="btn-users" class="btn btn-secondary" type="button">👥 Csoport</button>
           {% endif %}
+          <button id="btn-change-password" class="btn btn-secondary" type="button" title="Saját jelszó módosítása">🔑 Jelszó</button>
           <span class="user-pill" title="Bejelentkezve">👤 {{ current_user.display_name }}</span>
           <button id="btn-logout" class="btn btn-danger-outline" type="button">↪ Kijelentkezés</button>
         {% elif not web_mode %}
@@ -73,7 +95,7 @@
     <!-- KPI Kártyák -->
     <section class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">Összes adózási találat</div>
+        <div class="kpi-label">{{ 'Összes kontrolling találat' if active_module == 'kontrolling' else 'Összes adózási találat' }}</div>
         <div class="kpi-value" id="kpi-total">0</div>
         <div class="kpi-sub" id="kpi-jurisdiction">HU: 0 • EU: 0</div>
       </div>
@@ -110,7 +132,8 @@
     <section class="panel filters-panel">
       <div class="filters-row">
         <div class="search-box">
-          <input id="filter-search" type="search" placeholder="Keresés (pl. Art, Gjt, Htv, Vht, 1991. évi, gépjárműadó, T/, T-módosító, COM)...">
+          <input id="filter-search" type="search"
+                 placeholder="{{ 'Keresés (pl. Szt, Mt, IFRS, ESG, CSRD, MNB, KSH, T/, transzferár)...' if active_module == 'kontrolling' else 'Keresés (pl. Art, Gjt, Htv, Vht, 1991. évi, gépjárműadó, T/, T-módosító, COM)...' }}">
         </div>
 
         <select id="filter-jurisdiction" aria-label="Joghatóság">
@@ -121,6 +144,12 @@
 
         <select id="filter-source" aria-label="Forrás">
           <option value="">Forrás: Összes</option>
+        </select>
+
+        <select id="filter-days" aria-label="Időszak">
+          <option value="">Időszak: Összes</option>
+          <option value="30">Elmúlt 30 nap</option>
+          <option value="90">Elmúlt 90 nap</option>
         </select>
 
         <select id="filter-sort" aria-label="Rendezés">
@@ -192,26 +221,38 @@
             <option value="web">Weboldal / Automatikus</option>
             <option value="rss">RSS / Atom feed</option>
           </select>
+          <select id="new-src-module" aria-label="Modul">
+            <option value="current">Aktuális modul</option>
+            <option value="both">Adó + Kontrolling</option>
+            <option value="ado">Csak Adó</option>
+            <option value="kontrolling">Csak Kontrolling</option>
+          </select>
           <button class="btn btn-primary" type="submit">Hozzáadás</button>
         </form>
       </div>
     </div>
   </div>
 
-  <!-- Kulcsszavak & Ütemezés modal -->
+  <!-- Kulcsszavak, Ütemezés & Értesítések modal -->
   <div id="modal-settings" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Kulcsszavak, Kategóriák &amp; Ütemezés</h3>
+        <h3>Kulcsszavak, Ütemezés &amp; Értesítések</h3>
         <button class="modal-close" data-close="modal-settings" type="button">✕</button>
       </div>
       <div class="modal-body">
-        <h4>Beépített adózási figyelési területek</h4>
+        <h4>Beépített figyelési területek ({{ 'Kontrolling Agent' if active_module == 'kontrolling' else 'ADÓ Agent' }})</h4>
         <div id="builtin-categories-list" class="builtin-cats-grid"></div>
 
         <hr>
-        <h4>Egyéni kulcsszavak</h4>
-        <p class="muted">Ha saját szakterületi adót vagy kifejezést is figyelni szeretnél (pl. <em>gyógyszerkülönadó</em>, <em>kiskereskedelmi adó</em>, <em>e-nyugta</em>), írd be alább:</p>
+        <h4>Egyéni kulcsszavak ({{ 'Kontrolling' if active_module == 'kontrolling' else 'Adó' }})</h4>
+        <p class="muted">
+          {% if active_module == 'kontrolling' %}
+            Ha saját kontrolling / számviteli kifejezést szeretnél figyelni (pl. <em>készletértékelés</em>, <em>IFRS 18</em>, <em>Scope 3</em>), írd be alább:
+          {% else %}
+            Ha saját szakterületi adót vagy kifejezést is figyelni szeretnél (pl. <em>gyógyszerkülönadó</em>, <em>kiskereskedelmi adó</em>, <em>e-nyugta</em>), írd be alább:
+          {% endif %}
+        </p>
         <div class="kw-add-row">
           <input id="new-kw-input" type="text" placeholder="Új kulcsszó vagy kifejezés (több is megadható vesszővel)...">
           <button id="btn-add-kw" class="btn btn-secondary" type="button">+ Hozzáadás</button>
@@ -224,7 +265,7 @@
         <hr>
         <h4>Automatikus háttér-ellenőrzés</h4>
         <div class="schedule-row">
-          <label for="auto-scan-select">Időköz (amíg az ADÓ Agent fut):</label>
+          <label for="auto-scan-select">Időköz (amíg az alkalmazás fut):</label>
           <select id="auto-scan-select">
             <option value="0">Kikapcsolva (csak kézi ellenőrzés)</option>
             <option value="30">30 percenként</option>
@@ -234,6 +275,66 @@
             <option value="720">12 óránként</option>
             <option value="1440">Naponta (24 óránként)</option>
           </select>
+        </div>
+
+        <div id="settings-notifications-section" class="{% if auth_enabled and (not current_user or not current_user.is_admin) %}hidden{% endif %}">
+          <hr>
+          <h4>Értesítések (MS Teams / Slack Webhook &amp; SMTP e-mail)</h4>
+          <p class="muted small">Alapértelmezésben kikapcsolva. Engedélyezéskor az új T/ javaslatokról és magas relevanciájú változásokról magyar nyelvű összefoglalót küld.</p>
+
+          <div class="notif-toggles">
+            <label class="toggle-chip">
+              <input type="checkbox" id="chk-notify-enabled"> Automatikus értesítések engedélyezése
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="chk-notify-on-scan" checked> Új T/ javaslatok és kiemelt találatok ellenőrzéskor
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="chk-notify-on-comments"> Új csoportos megjegyzések
+            </label>
+          </div>
+
+          <div class="notif-grid">
+            <label>
+              <span class="small muted">Webhook URL (MS Teams / Slack / JSON)</span>
+              <input id="inp-notify-webhook" type="url" placeholder="https://... (üresen hagyva változatlan)">
+            </label>
+            <label>
+              <span class="small muted">Minimum relevancia pontszám (egyéb tételekhez)</span>
+              <input id="inp-notify-min-rel" type="number" min="1" max="100" value="12">
+            </label>
+          </div>
+
+          <div class="notif-grid">
+            <label>
+              <span class="small muted">SMTP szerver</span>
+              <input id="inp-smtp-host" type="text" placeholder="pl. smtp.office365.com">
+            </label>
+            <label>
+              <span class="small muted">SMTP port</span>
+              <input id="inp-smtp-port" type="number" min="1" max="65535" value="587">
+            </label>
+            <label>
+              <span class="small muted">SMTP felhasználó</span>
+              <input id="inp-smtp-user" type="text" placeholder="ertesites@ceg.hu">
+            </label>
+            <label>
+              <span class="small muted">SMTP jelszó</span>
+              <input id="inp-smtp-pass" type="password" placeholder="•••••••• (üresen hagyva változatlan)">
+            </label>
+            <label>
+              <span class="small muted">Feladó cím (opcionális)</span>
+              <input id="inp-smtp-from" type="text" placeholder="ado-agent@ceg.hu">
+            </label>
+            <label>
+              <span class="small muted">Címzett e-mailek (vesszővel elválasztva)</span>
+              <input id="inp-notify-emails" type="text" placeholder="ado@ceg.hu, kontrolling@ceg.hu">
+            </label>
+          </div>
+
+          <div class="notif-actions">
+            <button id="btn-test-notification" class="btn btn-ghost btn-sm" type="button">📨 Teszt értesítés küldése</button>
+          </div>
         </div>
 
         <div class="modal-footer">
@@ -247,11 +348,11 @@
   <div id="modal-users" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Csoporttagok kezelése</h3>
+        <h3>Csoporttagok &amp; Moduljogosultságok</h3>
         <button class="modal-close" data-close="modal-users" type="button">✕</button>
       </div>
       <div class="modal-body">
-        <p class="muted">Minden csoporttag külön olvasott/olvasatlan és kiemelt listát kap, a megjegyzések pedig névvel jelennek meg.</p>
+        <p class="muted">Minden csoporttag külön olvasott/olvasatlan és kiemelt listát kap, és beállítható, hogy az Adó Agent és/vagy a Kontrolling Agent modult lássa.</p>
         <div id="users-manager-list" class="sources-manager-list"></div>
 
         <hr>
@@ -260,10 +361,47 @@
           <input id="new-user-username" type="text" placeholder="Felhasználónév (pl. anna)" required>
           <input id="new-user-display" type="text" placeholder="Megjelenített név (pl. Kiss Anna)">
           <input id="new-user-password" type="password" placeholder="Jelszó (min. 4 kar.)" required>
-          <label class="toggle-chip">
-            <input id="new-user-admin" type="checkbox"> Admin
-          </label>
+          <div class="user-mod-checks">
+            <label class="toggle-chip">
+              <input type="checkbox" id="new-user-mod-ado" checked> Adó
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="new-user-mod-kontrolling"> Kontrolling
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="new-user-admin"> Admin
+            </label>
+          </div>
           <button class="btn btn-primary" type="submit">Létrehozás</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Saját jelszó módosítása modal -->
+  <div id="modal-change-password" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h3>🔑 Saját jelszó módosítása</h3>
+        <button class="modal-close" data-close="modal-change-password" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-change-password" class="login-form">
+          <label>
+            <span>Jelenlegi jelszó</span>
+            <input id="cp-current" type="password" required autocomplete="current-password">
+          </label>
+          <label>
+            <span>Új jelszó (legalább 4 karakter)</span>
+            <input id="cp-new" type="password" required minlength="4" autocomplete="new-password">
+          </label>
+          <label>
+            <span>Új jelszó megerősítése</span>
+            <input id="cp-confirm" type="password" required minlength="4" autocomplete="new-password">
+          </label>
+          <div class="modal-footer">
+            <button class="btn btn-primary" type="submit">Jelszó mentése</button>
+          </div>
         </form>
       </div>
     </div>

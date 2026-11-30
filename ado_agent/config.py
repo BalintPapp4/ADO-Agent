@@ -50,6 +50,7 @@ def get_default_sources() -> list[SourceConfig]:
             badge_color="#991b1b",
             enabled=True,
             is_builtin=True,
+            modules=["ado", "kontrolling"],
         ),
         SourceConfig(
             id="kormany_hu",
@@ -62,10 +63,11 @@ def get_default_sources() -> list[SourceConfig]:
                 "https://kormany.hu/penzugyminiszterium",
             ],
             jurisdiction="HU",
-            description="Társadalmi egyeztetésre bocsátott adótörvény-tervezetek, rendelettervezetek és kormányzati dokumentumok.",
+            description="Társadalmi egyeztetésre bocsátott adó-, számviteli, munkaügyi és ESG-tervezetek.",
             badge_color="#1d4ed8",
             enabled=True,
             is_builtin=True,
+            modules=["ado", "kontrolling"],
         ),
         SourceConfig(
             id="net_jogtar_hu",
@@ -92,12 +94,15 @@ def get_default_sources() -> list[SourceConfig]:
                 "https://net.jogtar.hu/jogszabaly?docid=a1200147.tv",
                 "https://net.jogtar.hu/jogszabaly?docid=a1600068.tv",
                 "https://net.jogtar.hu/jogszabaly?docid=a0000100.tv",
+                "https://net.jogtar.hu/jogszabaly?docid=a1200001.tv",
+                "https://net.jogtar.hu/jogszabaly?docid=a2300108.tv",
             ],
             jurisdiction="HU",
-            description="Wolters Kluwer Netjogtár — friss jogszabályváltozások és a főbb adótörvények (Áfa, SZJA, Robin Hood, TAO, Art., Gjt., Htv., Vht.) követése.",
+            description="Wolters Kluwer Netjogtár — friss jogszabályváltozások és a kulcs adó-, számviteli (Szt.), munkaügyi (Mt.) és ESG-törvények követése.",
             badge_color="#0f766e",
             enabled=True,
             is_builtin=True,
+            modules=["ado", "kontrolling"],
         ),
         SourceConfig(
             id="uj_jogtar_hu",
@@ -110,6 +115,7 @@ def get_default_sources() -> list[SourceConfig]:
             badge_color="#0d9488",
             enabled=True,
             is_builtin=True,
+            modules=["ado", "kontrolling"],
         ),
         SourceConfig(
             id="njt_hu",
@@ -134,13 +140,16 @@ def get_default_sources() -> list[SourceConfig]:
                 "https://njt.jog.gov.hu/jogszabaly/2012-147-00-00",
                 "https://njt.jog.gov.hu/jogszabaly/2016-68-00-00",
                 "https://njt.jog.gov.hu/jogszabaly/2000-100-00-00",
+                "https://njt.jog.gov.hu/jogszabaly/2012-1-00-00",
+                "https://njt.jog.gov.hu/jogszabaly/2023-108-00-00",
                 "https://njt.hu/",
             ],
             jurisdiction="HU",
-            description="A hivatalos Nemzeti Jogszabálytár (njt.jog.gov.hu) — adótörvények (Áfa, Szja, Tao, Art., Gjt., Htv., Vht., stb.) és hatályos szövegek.",
+            description="A hivatalos Nemzeti Jogszabálytár (njt.jog.gov.hu) — adó-, számviteli (Szt.), munkaügyi (Mt.) és ESG-törvények.",
             badge_color="#15803d",
             enabled=True,
             is_builtin=True,
+            modules=["ado", "kontrolling"],
         ),
         SourceConfig(
             id="nav_gov_hu",
@@ -158,6 +167,7 @@ def get_default_sources() -> list[SourceConfig]:
             enabled=True,
             is_builtin=True,
             always_include_tax_context=True,
+            modules=["ado"],
         ),
         SourceConfig(
             id="magyar_kozlony",
@@ -173,6 +183,7 @@ def get_default_sources() -> list[SourceConfig]:
             badge_color="#166534",
             enabled=True,
             is_builtin=True,
+            modules=["ado", "kontrolling"],
         ),
         SourceConfig(
             id="eur_lex_eu",
@@ -187,10 +198,56 @@ def get_default_sources() -> list[SourceConfig]:
                 "https://www.europarl.europa.eu/rss/doc/top-stories/hu.xml",
             ],
             jurisdiction="EU",
-            description="Európai Uniós törvényjavaslatok (COM), irányelvek (ÁFA/ViDA, DAC, globális minimumadó, energiaadó) és EP/Bizottság hírek.",
+            description="Európai Uniós törvényjavaslatok (COM), irányelvek (ÁFA/ViDA, DAC, CSRD/IFRS/ESG) és EP/Bizottság hírek.",
             badge_color="#0369a1",
             enabled=True,
             is_builtin=True,
+            modules=["ado", "kontrolling"],
+        ),
+        SourceConfig(
+            id="ksh_hu",
+            name="KSH (ksh.hu)",
+            adapter="controlling_feed",
+            url="https://www.ksh.hu/rss",
+            extra_urls=[
+                "https://www.ksh.hu/gyorstajekoztatok",
+            ],
+            jurisdiction="HU",
+            description="Központi Statisztikai Hivatal — infláció, bérek, GDP, statisztikai adatszolgáltatás.",
+            badge_color="#4338ca",
+            enabled=True,
+            is_builtin=True,
+            modules=["kontrolling"],
+        ),
+        SourceConfig(
+            id="mnb_hu",
+            name="MNB (mnb.hu)",
+            adapter="controlling_feed",
+            url="https://www.mnb.hu/rss",
+            extra_urls=[
+                "https://www.mnb.hu/sajtoszoba",
+            ],
+            jurisdiction="HU",
+            description="Magyar Nemzeti Bank — alapkamat, MNB rendeletek, pénzügyi felügyeleti és makrogazdasági közlemények.",
+            badge_color="#1d4ed8",
+            enabled=True,
+            is_builtin=True,
+            modules=["kontrolling"],
+        ),
+        SourceConfig(
+            id="mkvk_hu",
+            name="MKVK (mkvk.hu)",
+            adapter="controlling_feed",
+            url="https://mkvk.hu/hirek",
+            extra_urls=[
+                "https://mkvk.hu/szabalyzatok",
+            ],
+            jurisdiction="HU",
+            description="Magyar Könyvvizsgálói Kamara — számviteli, könyvvizsgálati, IFRS és ESG hírek.",
+            badge_color="#0284c7",
+            enabled=True,
+            is_builtin=True,
+            modules=["kontrolling"],
         ),
         SourceConfig(
             id="adozona_hu",
@@ -207,6 +264,7 @@ def get_default_sources() -> list[SourceConfig]:
             badge_color="#6d28d9",
             enabled=False,
             is_builtin=True,
+            modules=["ado"],
         ),
         SourceConfig(
             id="ado_hu",
@@ -219,6 +277,7 @@ def get_default_sources() -> list[SourceConfig]:
             badge_color="#7c3aed",
             enabled=False,
             is_builtin=True,
+            modules=["ado"],
         ),
     ]
 
@@ -228,10 +287,22 @@ class AppConfig:
     data_dir: Path
     sources: list[SourceConfig] = field(default_factory=get_default_sources)
     custom_keywords: list[str] = field(default_factory=list)
+    controlling_custom_keywords: list[str] = field(default_factory=list)
     request_timeout_sec: int = 20
     max_workers: int = 5
     auto_scan_interval_minutes: int = 0  # 0 = kikapcsolva
     verify_ssl: bool = True
+    notify_enabled: bool = False
+    notify_webhook_url: str = ""
+    notify_on_scan: bool = True
+    notify_on_comments: bool = False
+    notify_min_relevance: int = 12
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_pass: str = ""
+    smtp_from: str = ""
+    notify_emails: list[str] = field(default_factory=list)
 
     @property
     def config_path(self) -> Path:
@@ -249,14 +320,90 @@ class AppConfig:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.exports_dir.mkdir(parents=True, exist_ok=True)
 
+    def get_keywords_for_module(self, module: str) -> list[str]:
+        if module == "kontrolling":
+            return list(self.controlling_custom_keywords)
+        return list(self.custom_keywords)
+
+    def get_effective_notification_settings(self) -> dict[str, Any]:
+        """Környezeti változók + config.json egyesítése (env felülírja, ha nincs configban)."""
+        env_enabled = os.environ.get("ADO_NOTIFICATIONS_ENABLED", "").strip().lower()
+        enabled = bool(self.notify_enabled) or env_enabled in ("1", "true", "yes")
+        webhook = self.notify_webhook_url.strip() or os.environ.get("ADO_WEBHOOK_URL", "").strip()
+        smtp_host = self.smtp_host.strip() or os.environ.get("ADO_SMTP_HOST", "").strip()
+        env_port = os.environ.get("ADO_SMTP_PORT", "").strip()
+        smtp_port = self.smtp_port or (int(env_port) if env_port.isdigit() else 587)
+        if not self.smtp_host.strip() and env_port.isdigit():
+            smtp_port = int(env_port)
+        smtp_user = self.smtp_user.strip() or os.environ.get("ADO_SMTP_USER", "").strip()
+        smtp_pass = self.smtp_pass or os.environ.get("ADO_SMTP_PASS", "")
+        smtp_from = (
+            self.smtp_from.strip()
+            or os.environ.get("ADO_SMTP_FROM", "").strip()
+            or smtp_user
+            or "ado-agent@localhost"
+        )
+        env_emails = [
+            e.strip()
+            for e in os.environ.get("ADO_NOTIFY_EMAILS", "").replace(";", ",").split(",")
+            if e.strip()
+        ]
+        emails = list(self.notify_emails) if self.notify_emails else env_emails
+        return {
+            "notify_enabled": enabled,
+            "webhook_url": webhook,
+            "notify_on_scan": bool(self.notify_on_scan),
+            "notify_on_comments": bool(self.notify_on_comments),
+            "notify_min_relevance": max(1, int(self.notify_min_relevance or 12)),
+            "smtp_host": smtp_host,
+            "smtp_port": int(smtp_port or 587),
+            "smtp_user": smtp_user,
+            "smtp_pass": smtp_pass,
+            "smtp_from": smtp_from,
+            "notify_emails": emails,
+        }
+
+    def get_masked_notification_settings(self) -> dict[str, Any]:
+        eff = self.get_effective_notification_settings()
+        wh = eff["webhook_url"]
+        wh_masked = ""
+        if wh:
+            wh_masked = (wh[:26] + "..." + wh[-6:]) if len(wh) > 36 else "***beállítva***"
+        return {
+            "notify_enabled": eff["notify_enabled"],
+            "has_webhook": bool(wh),
+            "webhook_preview": wh_masked,
+            "notify_on_scan": eff["notify_on_scan"],
+            "notify_on_comments": eff["notify_on_comments"],
+            "notify_min_relevance": eff["notify_min_relevance"],
+            "smtp_host": eff["smtp_host"],
+            "smtp_port": eff["smtp_port"],
+            "smtp_user": eff["smtp_user"],
+            "smtp_from": eff["smtp_from"],
+            "has_smtp_pass": bool(eff["smtp_pass"]),
+            "notify_emails": eff["notify_emails"],
+        }
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "sources": [s.to_dict() for s in self.sources],
             "custom_keywords": self.custom_keywords,
+            "controlling_custom_keywords": self.controlling_custom_keywords,
             "request_timeout_sec": self.request_timeout_sec,
             "max_workers": self.max_workers,
             "auto_scan_interval_minutes": self.auto_scan_interval_minutes,
             "verify_ssl": self.verify_ssl,
+            "notify_enabled": self.notify_enabled,
+            "notify_webhook_url": self.notify_webhook_url,
+            "notify_on_scan": self.notify_on_scan,
+            "notify_on_comments": self.notify_on_comments,
+            "notify_min_relevance": self.notify_min_relevance,
+            "smtp_host": self.smtp_host,
+            "smtp_port": self.smtp_port,
+            "smtp_user": self.smtp_user,
+            "smtp_pass": self.smtp_pass,
+            "smtp_from": self.smtp_from,
+            "notify_emails": self.notify_emails,
         }
 
     def save(self) -> None:
@@ -276,7 +423,7 @@ class AppConfig:
             try:
                 raw = json.loads(cfg.config_path.read_text(encoding="utf-8"))
                 loaded_sources = [SourceConfig.from_dict(s) for s in raw.get("sources", [])]
-                # Összefésülés: új beépített források hozzáadása és elavult URL-ek/nevek migrációja
+                # Összefésülés: új beépített források hozzáadása és elavult URL-ek/nevek/modulok migrációja
                 defaults_by_id = {s.id: s for s in get_default_sources()}
                 by_id = {s.id: s for s in loaded_sources}
                 migrated = False
@@ -291,6 +438,9 @@ class AppConfig:
                         migrated = True
                     if existing.adapter != default_src.adapter:
                         existing.adapter = default_src.adapter
+                        migrated = True
+                    if existing.modules != default_src.modules:
+                        existing.modules = list(default_src.modules)
                         migrated = True
                     # Elavult beépített elsődleges URL-ek frissítése (felhasználói kapcsolók és egyéni források megőrzésével)
                     if existing.id == "njt_hu" and "njt.hu" in existing.url and "njt.jog.gov.hu" not in existing.url:
@@ -328,10 +478,26 @@ class AppConfig:
                 cfg.custom_keywords = [
                     str(k).strip() for k in raw.get("custom_keywords", []) if str(k).strip()
                 ]
+                cfg.controlling_custom_keywords = [
+                    str(k).strip() for k in raw.get("controlling_custom_keywords", []) if str(k).strip()
+                ]
                 cfg.request_timeout_sec = int(raw.get("request_timeout_sec", 20))
                 cfg.max_workers = int(raw.get("max_workers", 5))
                 cfg.auto_scan_interval_minutes = int(raw.get("auto_scan_interval_minutes", 0))
                 cfg.verify_ssl = bool(raw.get("verify_ssl", True))
+                cfg.notify_enabled = bool(raw.get("notify_enabled", False))
+                cfg.notify_webhook_url = str(raw.get("notify_webhook_url", "") or "").strip()
+                cfg.notify_on_scan = bool(raw.get("notify_on_scan", True))
+                cfg.notify_on_comments = bool(raw.get("notify_on_comments", False))
+                cfg.notify_min_relevance = max(1, int(raw.get("notify_min_relevance", 12) or 12))
+                cfg.smtp_host = str(raw.get("smtp_host", "") or "").strip()
+                cfg.smtp_port = int(raw.get("smtp_port", 587) or 587)
+                cfg.smtp_user = str(raw.get("smtp_user", "") or "").strip()
+                cfg.smtp_pass = str(raw.get("smtp_pass", "") or "")
+                cfg.smtp_from = str(raw.get("smtp_from", "") or "").strip()
+                cfg.notify_emails = [
+                    str(e).strip() for e in raw.get("notify_emails", []) if str(e).strip()
+                ]
                 if migrated:
                     cfg.save()
             except Exception:
@@ -339,4 +505,8 @@ class AppConfig:
                 cfg.save()
         else:
             cfg.save()
+
+        env_workers = os.environ.get("ADO_MAX_WORKERS", "").strip()
+        if env_workers.isdigit() and int(env_workers) >= 1:
+            cfg.max_workers = int(env_workers)
         return cfg

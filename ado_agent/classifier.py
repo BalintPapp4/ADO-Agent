@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from urllib.parse import urlparse
 
-from .models import CategoryMatch, LegislativeItem, RawCandidate, SourceConfig
+from .models import CategoryMatch, LegislativeItem, RawCandidate, SourceConfig, normalize_module
 
 
 @dataclass(frozen=True)
@@ -342,6 +342,186 @@ CATEGORY_RULES: tuple[CategoryRule, ...] = (
     ),
 )
 
+CONTROLLING_CATEGORY_RULES: tuple[CategoryRule, ...] = (
+    CategoryRule(
+        id="szamvitel",
+        name="Számvitel & Beszámolás",
+        description="Számviteli törvény (2000. évi C. tv. / Szt.), mérleg, eredménykimutatás, kiegészítő melléklet, könyvvizsgálat, leltár, értékcsökkenés.",
+        color="#4338ca",
+        weight=34,
+        phrases=(
+            "2000. évi c.",
+            "számvitelről",
+            "számviteli törvény",
+            "számviteli politika",
+            "eredménykimutatás",
+            "kiegészítő melléklet",
+            "könyvvizsgálat",
+            "könyvvizsgáló",
+            "mkvk",
+            "magyar könyvvizsgálói kamara",
+            "értékcsökkenés",
+            "értékvesztés",
+            "leltározás",
+            "éves beszámoló",
+            "egyszerűsített éves beszámoló",
+            "mikrogazdálkodói",
+            "beszámoló letétbe helyezés",
+            "beszámolási kötelezettség",
+            "accounting act",
+            "statutory audit",
+        ),
+        patterns=(
+            r"\bszt\.?\b",
+            r"\bszámvitel\w*\b",
+            r"\bmérleg(?:főösszeg|adat|készítés|sor|tétel|\w*)\b",
+            r"\bleltár\w*\b",
+            r"\bkönyvvizsgál\w*\b",
+            r"\bértékcsökken\w*\b",
+        ),
+    ),
+    CategoryRule(
+        id="ifrs",
+        name="IFRS & Konszolidáció",
+        description="IFRS, IAS, IFRS 16/17/18, konszolidált beszámoló, EU IFRS-rendeletek és nemzetközi számviteli standardok.",
+        color="#1d4ed8",
+        weight=34,
+        phrases=(
+            "ifrs 16",
+            "ifrs 17",
+            "ifrs 18",
+            "konszolidált beszámoló",
+            "konszolidáció",
+            "nemzetközi számviteli standard",
+            "nemzetközi pénzügyi beszámolási",
+            "iasb",
+            "efrag",
+            "consolidated financial statements",
+            "international accounting standards",
+        ),
+        patterns=(
+            r"\bifrs(?:\s*\d+)?\b",
+            r"\bias(?:\s*\d+)?\b",
+            r"\bkonszolidá\w*\b",
+        ),
+    ),
+    CategoryRule(
+        id="esg",
+        name="ESG, CSRD & Fenntarthatósági jelentéstétel",
+        description="ESG törvény (2023. évi CVIII. tv.), CSRD, ESRS, EU Taxonómia, karbonlábnyom, kettős lényegesség.",
+        color="#0d9488",
+        weight=32,
+        phrases=(
+            "2023. évi cviii",
+            "esg törvény",
+            "fenntarthatósági jelentés",
+            "fenntarthatósági beszámoló",
+            "fenntarthatósági célú átvilágítás",
+            "eu taxonómia",
+            "karbonlábnyom",
+            "kettős lényegesség",
+            "üvegházhatású gáz",
+            "sustainability reporting",
+            "double materiality",
+            "eu taxonomy",
+        ),
+        patterns=(
+            r"\besg\w*\b",
+            r"\bcsrd\b",
+            r"\besrs\b",
+            r"\bfenntarthatóság\w*\b",
+        ),
+    ),
+    CategoryRule(
+        id="ber_munkaugy",
+        name="Bér-, Munkaügyi & Költséghatások",
+        description="Minimálbér, garantált bérminimum, Munka Törvénykönyve (2012. évi I. tv. / Mt.), bérköltség, munkáltatói terhek.",
+        color="#0369a1",
+        weight=30,
+        phrases=(
+            "2012. évi i.",
+            "munka törvénykönyve",
+            "munka törvénykönyvéről",
+            "minimálbér",
+            "garantált bérminimum",
+            "bérköltség",
+            "munkáltatói teher",
+            "munkáltatói terhek",
+            "bérfejlesztés",
+            "bérpótlék",
+            "végkielégítés",
+            "foglalkoztatási költség",
+            "minimum wage",
+        ),
+        patterns=(
+            r"\bmt\.?\b",
+            r"\bminimálbér\w*\b",
+            r"\bbérminimum\w*\b",
+            r"\bbérköltség\w*\b",
+            r"\bmunkabér\w*\b",
+        ),
+    ),
+    CategoryRule(
+        id="makro_mnb_ksh",
+        name="Makrogazdaság, MNB & KSH adatszolgáltatás",
+        description="KSH, MNB rendelet, alapkamat, infláció, statisztikai adatszolgáltatás, OSAP, pénzügyi felügyelet.",
+        color="#0284c7",
+        weight=28,
+        phrases=(
+            "központi statisztikai hivatal",
+            "magyar nemzeti bank",
+            "mnb rendelet",
+            "jegybanki alapkamat",
+            "alapkamat",
+            "infláció",
+            "fogyasztói árindex",
+            "statisztikai adatszolgáltatás",
+            "pénzügyi felügyelet",
+            "bubor",
+            "osap",
+            "keresetek",
+            "bruttó átlagkereset",
+            "central bank",
+        ),
+        patterns=(
+            r"\bksh\w*\b",
+            r"\bmnb\w*\b",
+            r"\balapkamat\w*\b",
+            r"\binfláció\w*\b",
+            r"\bgdp\b",
+            r"\bstatisztika\w*\b",
+        ),
+    ),
+    CategoryRule(
+        id="arszab_tamogatas",
+        name="Árszabályozás, Támogatások & Különhatások",
+        description="Energiaárak, ársapka/árrés, szektorális különadók pénzügyi hatása, támogatás-elszámolás, állami támogatás.",
+        color="#6366f1",
+        weight=26,
+        phrases=(
+            "energiaár",
+            "ársapka",
+            "árrésstop",
+            "árrés",
+            "szektorális különadó",
+            "támogatás elszámolás",
+            "vissza nem térítendő támogatás",
+            "állami támogatás",
+            "beruházási támogatás",
+            "hatósági ár",
+            "rezsiköltség",
+            "state aid",
+            "price cap",
+        ),
+        patterns=(
+            r"\bársapka\w*\b",
+            r"\bárrés\w*\b",
+            r"\benergiaár\w*\b",
+            r"\btámogatás\w*\s+elszámol\w*\b",
+        ),
+    ),
+)
+
 # Törvényjavaslat / jogalkotási jelzők (bónusz pontszám és "Törvényjavaslat" jelölés)
 BILL_PATTERNS: tuple[str, ...] = (
     r"\btörvényjavaslat\w*\b",
@@ -439,6 +619,12 @@ STATUTORY_ABBREVIATIONS: dict[str, tuple[str, ...]] = {
     "kata": ("2022. evi xiii.", "kisadozo"),
     "jot": ("2016. evi lxviii.", "jovedeki ado"),
     "szt": ("2000. evi c.", "szamvitelrol"),
+    "mt": ("2012. evi i.", "munka torvenykonyv"),
+    "esg": ("2023. evi cviii.", "fenntarthatosagi", "esg"),
+    "ifrs": ("ifrs", "nemzetkozi penzugyi beszamolasi", "ias"),
+    "csrd": ("csrd", "fenntarthatosagi jelentestetel", "esrs"),
+    "mnb": ("mnb", "magyar nemzeti bank", "alapkamat"),
+    "ksh": ("ksh", "kozponti statisztikai hivatal", "statisztikai"),
     "hpt": ("2013. evi ccxxxvii.", "hitelintezetekrol"),
     "hipa": ("helyi iparuzesi ado", "1990. evi c."),
     "neta": ("nepegeszsegugyi termekado",),
@@ -850,14 +1036,16 @@ def _compile_custom_pattern(kw: str, use_accent_stripped: bool = False) -> re.Pa
 
 
 class TaxClassifier:
-    """Rugalmas osztályozó beépített + felhasználói kulcsszavakkal."""
+    """Rugalmas osztályozó beépített + felhasználói kulcsszavakkal (Adó és Kontrolling modul)."""
 
-    def __init__(self, custom_keywords: list[str] | None = None) -> None:
+    def __init__(self, custom_keywords: list[str] | None = None, module: str = "ado") -> None:
+        self.module = normalize_module(module, default="ado")
         self.custom_keywords = [
             normalize_whitespace(kw) for kw in (custom_keywords or []) if normalize_whitespace(kw)
         ]
+        rules = CONTROLLING_CATEGORY_RULES if self.module == "kontrolling" else CATEGORY_RULES
         self._compiled_rules: list[tuple[CategoryRule, list[re.Pattern[str]]]] = []
-        for rule in CATEGORY_RULES:
+        for rule in rules:
             pats: list[re.Pattern[str]] = []
             for p in rule.patterns:
                 pats.append(re.compile(p, re.IGNORECASE))
@@ -969,9 +1157,10 @@ class TaxClassifier:
                     custom_hits.append(kw)
 
         if custom_hits:
+            custom_cat_id = "egyeni_ctrl" if self.module == "kontrolling" else "egyeni"
             matches.append(
                 CategoryMatch(
-                    category_id="egyeni",
+                    category_id=custom_cat_id,
                     category_name="Egyéni kulcsszavak",
                     score=30 + min(len(custom_hits) - 1, 4) * 6,
                     matched_keywords=custom_hits,
@@ -979,9 +1168,14 @@ class TaxClassifier:
             )
 
         # Ha EU-s forrásból jött és van adózási találat, de az eu_ado kategória még nincs benne,
-        # jelezzük az EU jelleget ha javaslatról van szó
-        has_any_tax = len(matches) > 0
-        if jurisdiction == "EU" and has_any_tax and not any(m.category_id == "eu_ado" for m in matches):
+        # jelezzük az EU jelleget ha javaslatról van szó (csak Adó modulban)
+        has_any_hit = len(matches) > 0
+        if (
+            self.module == "ado"
+            and jurisdiction == "EU"
+            and has_any_hit
+            and not any(m.category_id == "eu_ado" for m in matches)
+        ):
             if is_bill or re.search(r"\b(eu|directive|regulation|európai|tanács|bizottság|irányelv)\b", combined, re.I):
                 matches.append(
                     CategoryMatch(
@@ -994,7 +1188,7 @@ class TaxClassifier:
 
         # Ha dedikált adóhatósági forrás (pl. NAV) és egy általános adóhírről van szó,
         # de a szöveg rövid és mégis adóhoz kapcsolódik
-        if not matches and always_include_tax_context and len(clean_title) >= 8:
+        if self.module == "ado" and not matches and always_include_tax_context and len(clean_title) >= 8:
             # NAV esetén is csak értelmes elemeket veszünk fel (nem menüpontokat)
             if re.search(r"\b(adó|áfa|szja|tao|kiva|bevallás|számla|járulék|illeték|jövedéki|határidő|jogszabály|tájékoztató)\w*\b", combined, re.I):
                 matches.append(
@@ -1070,63 +1264,178 @@ class TaxClassifier:
         if not result.relevant:
             return None
 
-        doc_ref = candidate.document_ref or result.document_ref
-        status_label = candidate.status_label
-        if not status_label:
-            if result.is_bill:
-                status_label = "Törvényjavaslat / Tervezet"
-            elif source.jurisdiction == "EU":
-                status_label = "EU jogalkotási elem"
-            else:
-                status_label = "Jogszabály / Tájékoztató"
-
-        title = normalize_whitespace(candidate.title)
-        summary = strip_nav_boilerplate(candidate.summary)
-        eff_date = candidate.effective_date or result.effective_date
-        eff_status = compute_effective_status(eff_date, today=today) or result.effective_status
-
-        merged_changes: list[str] = []
-        seen_ch: set[str] = set()
-        for line in list(candidate.change_summary or []) + list(result.change_summary or []):
-            clean_line = normalize_whitespace(line)
-            if clean_line and clean_line.lower() not in seen_ch:
-                seen_ch.add(clean_line.lower())
-                merged_changes.append(clean_line[:240])
-
-        item_key = compute_item_key(source.id, candidate.url, title)
-        content_hash = compute_content_hash(title, summary, candidate.published_at, status_label)
-
-        raw_meta = dict(candidate.raw_metadata or {})
-        timeline = extract_timeline_states(title, summary, today=today)
-        if timeline["past"] or timeline["future"]:
-            raw_meta["timeline"] = timeline
-
-        return LegislativeItem(
-            item_key=item_key,
-            title=title,
-            url=candidate.url,
-            source_id=source.id,
-            source_name=source.name,
-            jurisdiction=source.jurisdiction,
-            summary=summary,
-            published_at=normalize_whitespace(candidate.published_at),
-            document_ref=doc_ref,
-            status_label=status_label,
-            relevance_score=result.relevance_score,
-            is_bill=result.is_bill,
-            categories=[m.category_id for m in result.category_matches],
-            category_names=[m.category_name for m in result.category_matches],
-            matched_keywords=result.matched_keywords,
-            content_hash=content_hash,
-            effective_date=eff_date,
-            effective_status=eff_status,
-            change_summary=merged_changes[:5],
-            raw_metadata=raw_meta,
+        return _build_item_from_results(
+            candidate=candidate,
+            source=source,
+            results_by_module=[(self.module, result)],
+            today=today,
         )
 
 
-def get_category_catalog() -> list[dict[str, str]]:
-    """UI számára a kategóriák metaadatai."""
+def _build_item_from_results(
+    candidate: RawCandidate,
+    source: SourceConfig,
+    results_by_module: list[tuple[str, ClassificationResult]],
+    today: date | None = None,
+) -> LegislativeItem:
+    """Egyetlen nyers jelöltből közös LegislativeItem összeállítása egy vagy több modul találataiból."""
+    modules = [mod for mod, _ in results_by_module]
+    all_matches: list[CategoryMatch] = []
+    seen_cats: set[str] = set()
+    merged_keywords: list[str] = []
+    seen_kw: set[str] = set()
+
+    for _, res in results_by_module:
+        for m in res.category_matches:
+            if m.category_id not in seen_cats:
+                seen_cats.add(m.category_id)
+                all_matches.append(m)
+        for kw in res.matched_keywords:
+            k_low = kw.lower()
+            if k_low not in seen_kw:
+                seen_kw.add(k_low)
+                merged_keywords.append(kw)
+
+    all_matches.sort(key=lambda m: m.score, reverse=True)
+    primary = results_by_module[0][1]
+    is_bill = any(r.is_bill for _, r in results_by_module)
+    doc_ref = candidate.document_ref or next((r.document_ref for _, r in results_by_module if r.document_ref), "")
+    relevance_score = max(r.relevance_score for _, r in results_by_module)
+
+    status_label = candidate.status_label
+    if not status_label:
+        if is_bill:
+            status_label = "Törvényjavaslat / Tervezet"
+        elif source.jurisdiction == "EU":
+            status_label = "EU jogalkotási elem"
+        elif modules == ["kontrolling"]:
+            status_label = "Kontrolling / Szabályozás"
+        else:
+            status_label = "Jogszabály / Tájékoztató"
+
+    title = normalize_whitespace(candidate.title)
+    summary = strip_nav_boilerplate(candidate.summary)
+    eff_date = candidate.effective_date or next(
+        (r.effective_date for _, r in results_by_module if r.effective_date), ""
+    )
+    eff_status = compute_effective_status(eff_date, today=today) or primary.effective_status
+
+    merged_changes: list[str] = []
+    seen_ch: set[str] = set()
+    raw_change_sources = list(candidate.change_summary or [])
+    for _, res in results_by_module:
+        raw_change_sources.extend(res.change_summary or [])
+    for line in raw_change_sources:
+        clean_line = normalize_whitespace(line)
+        if clean_line and clean_line.lower() not in seen_ch:
+            seen_ch.add(clean_line.lower())
+            merged_changes.append(clean_line[:240])
+
+    item_key = compute_item_key(source.id, candidate.url, title)
+    content_hash = compute_content_hash(title, summary, candidate.published_at, status_label)
+
+    raw_meta = dict(candidate.raw_metadata or {})
+    timeline = extract_timeline_states(title, summary, today=today)
+    if timeline["past"] or timeline["future"]:
+        raw_meta["timeline"] = timeline
+
+    return LegislativeItem(
+        item_key=item_key,
+        title=title,
+        url=candidate.url,
+        source_id=source.id,
+        source_name=source.name,
+        jurisdiction=source.jurisdiction,
+        summary=summary,
+        published_at=normalize_whitespace(candidate.published_at),
+        document_ref=doc_ref,
+        status_label=status_label,
+        relevance_score=relevance_score,
+        is_bill=is_bill,
+        categories=[m.category_id for m in all_matches],
+        category_names=[m.category_name for m in all_matches],
+        matched_keywords=merged_keywords[:24],
+        content_hash=content_hash,
+        effective_date=eff_date,
+        effective_status=eff_status,
+        change_summary=merged_changes[:5],
+        modules=modules,
+        raw_metadata=raw_meta,
+    )
+
+
+def classify_multi_module(
+    candidate: RawCandidate,
+    source: SourceConfig,
+    ado_classifier: TaxClassifier,
+    ctrl_classifier: TaxClassifier,
+    today: date | None = None,
+) -> LegislativeItem | None:
+    """Egyszeri letöltés után a jelöltet futtatja az engedélyezett modulok osztályozóin."""
+    source_modules = source.modules or ["ado"]
+    relevant_results: list[tuple[str, ClassificationResult]] = []
+
+    if "ado" in source_modules:
+        res_ado = ado_classifier.classify(
+            title=candidate.title,
+            summary=candidate.summary,
+            url=candidate.url,
+            jurisdiction=source.jurisdiction,
+            always_include_tax_context=source.always_include_tax_context,
+            today=today,
+        )
+        if res_ado.relevant:
+            relevant_results.append(("ado", res_ado))
+
+    if "kontrolling" in source_modules:
+        res_ctrl = ctrl_classifier.classify(
+            title=candidate.title,
+            summary=candidate.summary,
+            url=candidate.url,
+            jurisdiction=source.jurisdiction,
+            always_include_tax_context=False,
+            today=today,
+        )
+        if res_ctrl.relevant:
+            relevant_results.append(("kontrolling", res_ctrl))
+
+    if not relevant_results:
+        return None
+    return _build_item_from_results(
+        candidate=candidate,
+        source=source,
+        results_by_module=relevant_results,
+        today=today,
+    )
+
+
+def get_module_category_ids(module: str = "ado") -> set[str]:
+    mod = normalize_module(module, default="ado")
+    if mod == "kontrolling":
+        return {r.id for r in CONTROLLING_CATEGORY_RULES} | {"egyeni_ctrl"}
+    return {r.id for r in CATEGORY_RULES} | {"egyeni"}
+
+
+def get_category_catalog(module: str = "ado") -> list[dict[str, str]]:
+    """UI számára az adott modul kategóriáinak metaadatai."""
+    mod = normalize_module(module, default="ado")
+    if mod == "kontrolling":
+        return [
+            {
+                "id": r.id,
+                "name": r.name,
+                "description": r.description,
+                "color": r.color,
+            }
+            for r in CONTROLLING_CATEGORY_RULES
+        ] + [
+            {
+                "id": "egyeni_ctrl",
+                "name": "Egyéni kulcsszavak",
+                "description": "A felhasználó által hozzáadott egyedi kontrolling kulcsszavak.",
+                "color": "#4f46e5",
+            }
+        ]
     return [
         {
             "id": r.id,

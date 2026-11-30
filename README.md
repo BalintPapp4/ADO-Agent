@@ -1,6 +1,6 @@
-# ADÓ Agent — Magyar és EU-s Adózási Törvényjavaslat-figyelő
+# ADÓ & Kontrolling Agent — Magyar és EU-s Adó- és Kontrolling-figyelő
 
-Az **ADÓ Agent** egy **Windowsra (.exe)** és **macOS-re (.app + CLI)** egyaránt lefordítható, önállóan futtatható alkalmazás, amely figyeli és egy helyre gyűjti a magyar és európai uniós adózási törvényjavaslatokat, jogszabálytervezeteket és változásokat.
+Az **ADÓ Agent** egy **Windowsra (.exe)**, **macOS-re (.app + CLI)** és **csoportos webes szerverre** lefordítható/telepíthető alkalmazás, amely két beépített modullal (**Adó Agent** és **Kontrolling Agent**) figyeli és egy helyre gyűjti a magyar és európai uniós adózási, számviteli, IFRS, ESG, munkaügyi és makrogazdasági jogszabályokat, törvényjavaslatokat és változásokat.
 
 Link: https://ado-agent-csoport.fly.dev/
 
@@ -8,8 +8,9 @@ Link: https://ado-agent-csoport.fly.dev/
 
 ## Figyelt témakörök
 
-Minden találatot automatikusan pontoz, kategorizál és kiemeli az egyező kulcsszavakat:
+Minden találatot automatikusan pontoz, modulonként kategorizál és kiemeli az egyező kulcsszavakat:
 
+### Adó Agent (`/ado`)
 - **Robin Hood adó & Extraprofitadó** (`energiaellátók jövedelemadója`, `2008. évi LXVII. tv.`, `extraprofitadó`, `különadó`, `pótadó`, `bányajáradék`, `szolidaritási hozzájárulás`, `windfall tax`)
 - **Személyi jövedelemadó (SZJA)** (`SZJA tv.`, `családi kedvezmény`, `cafeteria`, `béren kívüli juttatás`, `átalányadózás`, `TBSZ`, `osztalék`)
 - **Visszatérítendő / Levonható ÁFA** (`visszatérítendő áfa`, `áfa-visszatérítés`, `áfa-visszaigénylés`, `levonható áfa`, `adólevonási jog`, `külföldi ÁFA-visszatérítés`, `VAT refund`)
@@ -17,23 +18,51 @@ Minden találatot automatikusan pontoz, kategorizál és kiemeli az egyező kulc
 - **ÁFA általános / eÁFA / ViDA** (`áfatörvény`, `online számla`, `eÁFA`, `fordított adózás`, `EU ViDA`)
 - **Általános és egyéb adózás** (`TAO`, `KIVA`, `KATA`, `HIPA`, `Art.`, `szocho`, `jövedéki adó`, `tranzakciós illeték`, `globális minimumadó`, `EPR`)
 - **EU Adójavaslatok & Irányelvek** (`COM` javaslatok, `Tanácsi irányelvek`, `DAC7/8/9`, `BEFIT`, `CBAM`, `Pillar Two`)
-- **+ Egyéni kulcsszavak**: a felületről bármilyen saját szakterületi kifejezés hozzáadható.
+
+### Kontrolling Agent (`/kontrolling`)
+- **Számvitel & Beszámolás (Szt.)** (`2000. évi C. tv.`, `mérleg`, `eredménykimutatás`, `értékcsökkenés`, `céltartalék`, `konszolidált beszámoló`, `könyvvizsgálat`)
+- **IFRS & EU Számvitel** (`IFRS`, `IAS`, `IFRS 15/16/17/18`, `EFRAG`, `ESMA`, `fair value`)
+- **ESG & Fenntarthatóság (CSRD / ESRS)** (`2023. évi CVIII. tv.`, `ESG`, `CSRD`, `ESRS`, `CSDDD`, `EU Taxonómia`, `CBAM`, `Scope 1/2/3`)
+- **Bér, Munkaügy & Költséggazdálkodás** (`2012. évi I. tv.` Mt., `minimálbér`, `garantált bérminimum`, `cafeteria`, `munkaidőkeret`, `bérköltség`)
+- **Makrogazdaság, Kamat & Statisztika** (`MNB alapkamat`, `késedelmi kamat`, `infláció`, `CPI`, `KSH átlagkereset`, `árfolyam`)
+- **Árszabályozás, Támogatás & Transzferár** (`transzferár`, `APA`, `támogatás elszámolása`, `közbeszerzés`, `árstop`)
+
+- **+ Egyéni kulcsszavak**: mindkét modulhoz független saját kulcsszólista vehető fel a Beállítások ablakból.
 
 ---
 
 ## Figyelt források
 
-| Forrás | Terület | Mit figyel? |
-|---|---|---|
-| **Országgyűlés** (`parlament.hu`) | HU | Benyújtott törvényjavaslatok (`T/` irományok, `T-módosítók`), bizottsági anyagok |
-| **Kormány.hu** (`kormany.hu`) | HU | Társadalmi egyeztetésre bocsátott tervezetek, dokumentumtár, minisztériumi hírek |
-| **Netjogtár** (`net.jogtar.hu`) | HU | Jogszabályváltozások és főbb adótörvények (Áfa, SZJA, Robin Hood, TAO, Art., Gjt., Htv., Vht.) |
-| **Új Jogtár** (`uj.jogtar.hu`) | HU | Gyors kereső és időgép: jövőbeli és korábbi (visszamenőleges) hatályos időállapotok |
-| **Nemzeti Jogszabálytár** (`njt.jog.gov.hu`) | HU | Hivatalos zöld jogszabálytár kulcstörvény-figyelő (`njt.hu` tartalékkal) |
-| **NAV** (`nav.gov.hu`) | HU | Hivatalos adóhatósági hírek, jogszabályváltozások, RSS |
-| **Magyar Közlöny** (`magyarkozlony.hu`) | HU | Friss közlöny számok, kihirdetett jogszabályok és `T/` módosító tervezetek |
-| **EUR-Lex / DG TAXUD / EP** (`eur-lex.europa.eu`) | EU | EU-s COM törvényjavaslatok, irányelvek, magyar és angol RSS/keresések |
-| *Opcionális:* `adozona.hu`, `ado.hu` | HU | A „Források” menüben 1 kattintással bekapcsolhatóak, + saját RSS/web URL is felvehető |
+| Forrás | Modul | Terület | Mit figyel? |
+|---|---|---|---|
+| **Országgyűlés** (`parlament.hu`) | Adó + Kontrolling | HU | Benyújtott törvényjavaslatok (`T/` irományok, `T-módosítók`), bizottsági anyagok |
+| **Kormány.hu** (`kormany.hu`) | Adó + Kontrolling | HU | Társadalmi egyeztetésre bocsátott tervezetek, dokumentumtár, minisztériumi hírek |
+| **Netjogtár** (`net.jogtar.hu`) | Adó + Kontrolling | HU | Jogszabályváltozások és főbb törvények (Áfa, SZJA, Robin Hood, TAO, Art., Gjt., Htv., Vht., Szt., Mt., ESG tv.) |
+| **Új Jogtár** (`uj.jogtar.hu`) | Adó + Kontrolling | HU | Gyors kereső és időgép: jövőbeli és korábbi (visszamenőleges) hatályos időállapotok |
+| **Nemzeti Jogszabálytár** (`njt.jog.gov.hu`) | Adó + Kontrolling | HU | Hivatalos jogszabálytár kulcstörvény-figyelő (`njt.hu` tartalékkal) |
+| **NAV** (`nav.gov.hu`) | Adó | HU | Hivatalos adóhatósági hírek, jogszabályváltozások, RSS |
+| **Magyar Közlöny** (`magyarkozlony.hu`) | Adó + Kontrolling | HU | Friss közlöny számok, kihirdetett jogszabályok és `T/` módosító tervezetek |
+| **EUR-Lex / DG TAXUD / EP** (`eur-lex.europa.eu`) | Adó + Kontrolling | EU | EU-s COM törvényjavaslatok, irányelvek, IFRS/CSRD szabályozás |
+| **KSH** (`ksh.hu`) | Kontrolling | HU | Gyorstájékoztatók, infláció, átlagkereset, gazdasági statisztikák |
+| **MNB** (`mnb.hu`) | Kontrolling | HU | Jegybanki alapkamat, monetáris döntések, statisztikák és közlemények |
+| **MKVK** (`mkvk.hu`) | Kontrolling | HU | Magyar Könyvvizsgálói Kamara hírei, számviteli/IFRS/ESG szakmai anyagok |
+| *Opcionális:* `adozona.hu`, `ado.hu` | Adó | HU | A „Források” menüben 1 kattintással bekapcsolhatóak, + saját RSS/web URL is felvehető |
+
+---
+
+## Környezeti változók (Web / Csoportos mód)
+
+- `ADO_AUTH_ENABLED=1`: Bejelentkezés és jogosultságkezelés (RBAC) bekapcsolása.
+- `ADO_USERS`: Kezdeti felhasználók (`felhasznalo:jelszo:Megjelenített Név:admin|user:ado,kontrolling`). Meglévő adatbázis-felhasználókat nem ír felül.
+- `ADO_SECRET_KEY`: Titkos kulcs a munkamenet-sütikhez (hiányában a `/data/.secret_key` fájlban tárolódik).
+- `ADO_SESSION_DAYS`: Munkamenet élettartama napokban (alapértelmezett: `7`).
+- `ADO_MAX_WORKERS`: Párhuzamos lekérdező szálak száma (kisebb memóriás konténereken pl. `3`; mindig felülírja a `config.json` értékét).
+- `ADO_DEFAULT_AUTO_SCAN_MINUTES`: Automatikus háttérellenőrzési időköz percben (pl. `360`).
+- `ADO_COOKIE_SECURE=1`, `ADO_WEB_MODE=1`: HTTPS süti és webes szerver mód.
+- Értesítések (alapértelmezésben kikapcsolva; adminisztrátor által a Beállítások ablakból is kezelhetők):
+  - `ADO_NOTIFICATIONS_ENABLED=1`
+  - `ADO_WEBHOOK_URL` (MS Teams / Slack / JSON webhook)
+  - `ADO_SMTP_HOST`, `ADO_SMTP_PORT` (`587`), `ADO_SMTP_USER`, `ADO_SMTP_PASS`, `ADO_SMTP_FROM`, `ADO_NOTIFY_EMAILS`
 
 ---
 

@@ -1,8 +1,13 @@
 (() => {
+  const activeModule = document.body?.dataset?.module || "ado";
+  const isAdminUser = document.body?.dataset?.admin === "1";
+
   const state = {
+    module: activeModule,
     category: "",
     jurisdiction: "",
     source_id: "",
+    days: "",
     search: "",
     only_new: false,
     only_unread: false,
@@ -30,6 +35,7 @@
     btnShutdown: document.getElementById("btn-shutdown"),
     btnLogout: document.getElementById("btn-logout"),
     btnUsers: document.getElementById("btn-users"),
+    btnChangePassword: document.getElementById("btn-change-password"),
     progressBanner: document.getElementById("progress-banner"),
     progressText: document.getElementById("progress-text"),
     progressBar: document.getElementById("progress-bar"),
@@ -45,6 +51,7 @@
     filterSearch: document.getElementById("filter-search"),
     filterJurisdiction: document.getElementById("filter-jurisdiction"),
     filterSource: document.getElementById("filter-source"),
+    filterDays: document.getElementById("filter-days"),
     filterSort: document.getElementById("filter-sort"),
     categoryChips: document.getElementById("category-chips"),
     filterOnlyNew: document.getElementById("filter-only-new"),
@@ -71,10 +78,25 @@
     customKwTags: document.getElementById("custom-kw-tags"),
     chkRescanAfterKw: document.getElementById("chk-rescan-after-kw"),
     autoScanSelect: document.getElementById("auto-scan-select"),
+    settingsNotificationsSection: document.getElementById("settings-notifications-section"),
+    chkNotifyEnabled: document.getElementById("chk-notify-enabled"),
+    chkNotifyOnScan: document.getElementById("chk-notify-on-scan"),
+    chkNotifyOnComments: document.getElementById("chk-notify-on-comments"),
+    inpNotifyWebhook: document.getElementById("inp-notify-webhook"),
+    inpNotifyMinRel: document.getElementById("inp-notify-min-rel"),
+    inpSmtpHost: document.getElementById("inp-smtp-host"),
+    inpSmtpPort: document.getElementById("inp-smtp-port"),
+    inpSmtpUser: document.getElementById("inp-smtp-user"),
+    inpSmtpPass: document.getElementById("inp-smtp-pass"),
+    inpSmtpFrom: document.getElementById("inp-smtp-from"),
+    inpNotifyEmails: document.getElementById("inp-notify-emails"),
+    btnTestNotification: document.getElementById("btn-test-notification"),
     btnSaveSettings: document.getElementById("btn-save-settings"),
     modalUsers: document.getElementById("modal-users"),
     usersManagerList: document.getElementById("users-manager-list"),
     formAddUser: document.getElementById("form-add-user"),
+    modalChangePassword: document.getElementById("modal-change-password"),
+    formChangePassword: document.getElementById("form-change-password"),
     toast: document.getElementById("toast"),
   };
 
@@ -104,6 +126,12 @@
     kata: ["2022. évi XIII.", "kisadózó"],
     jot: ["2016. évi LXVIII.", "jövedéki adó"],
     szt: ["2000. évi C.", "számvitelről"],
+    mt: ["2012. évi I.", "munka törvénykönyv"],
+    esg: ["2023. évi CVIII.", "fenntarthatósági", "ESG"],
+    ifrs: ["IFRS", "nemzetközi pénzügyi beszámolási", "IAS"],
+    csrd: ["CSRD", "fenntarthatósági jelentéstétel", "ESRS"],
+    mnb: ["MNB", "Magyar Nemzeti Bank", "alapkamat"],
+    ksh: ["KSH", "Központi Statisztikai Hivatal"],
     hpt: ["2013. évi CCXXXVII.", "hitelintézetekről"],
     hipa: ["helyi iparűzési adó", "1990. évi C."],
     "t/": ["T/", "törvényjavaslat", "módosító"],
@@ -210,14 +238,16 @@
   function showToast(msg) {
     els.toast.textContent = msg;
     els.toast.classList.remove("hidden");
-    setTimeout(() => els.toast.classList.add("hidden"), 3200);
+    setTimeout(() => els.toast.classList.add("hidden"), 3400);
   }
 
   function buildFilterQuery() {
     const params = new URLSearchParams();
+    params.set("module", state.module);
     if (state.jurisdiction) params.set("jurisdiction", state.jurisdiction);
     if (state.category) params.set("category", state.category);
     if (state.source_id) params.set("source_id", state.source_id);
+    if (state.days) params.set("days", state.days);
     if (state.search) params.set("search", state.search);
     if (state.only_new) params.set("only_new", "1");
     if (state.only_unread) params.set("only_unread", "1");
@@ -397,24 +427,26 @@
     if (!items.length) {
       let emptyDetail =
         "Kattints a fenti <strong>„Ellenőrzés most”</strong> gombra a magyar és EU-s oldalak lekérdezéséhez, vagy lazíts a szűrőkön.";
-      if (state.category === "egyeni") {
+      if (state.category === "egyeni" || state.category === "egyeni_ctrl") {
         const kws = data.custom_keywords || [];
         if (!kws.length) {
           emptyDetail =
-            "Még nincs megadva egyéni kulcsszó. Nyisd meg felül a <strong>„⚙ Kulcsszavak &amp; Ütemezés”</strong> ablakot a saját kulcsszavaid felvételéhez.";
+            "Még nincs megadva egyéni kulcsszó. Nyisd meg felül a <strong>„⚙ Kulcsszavak &amp; Beállítások”</strong> ablakot a saját kulcsszavaid felvételéhez.";
         } else {
           emptyDetail = `Aktív egyéni kulcsszavak: <strong>${escapeHtml(kws.join(", "))}</strong>. A jelenlegi szűrők mellett még nincs egyező cikk — kattints az <strong>„Ellenőrzés most”</strong> gombra vagy lazíts a szűrőkön.`;
         }
       }
+      const modNoun = state.module === "kontrolling" ? "kontrolling találat" : "adózási találat";
       els.itemsList.innerHTML = `
         <div class="empty-state">
-          <h3>Nincs megjeleníthető adózási találat</h3>
+          <h3>Nincs megjeleníthető ${modNoun}</h3>
           <p>${emptyDetail}</p>
         </div>
       `;
       return;
     }
 
+    const allowedCatNames = new Set((data.categories || []).map((c) => c.name));
     els.itemsList.innerHTML = "";
     for (const it of items) {
       const card = document.createElement("article");
@@ -452,7 +484,8 @@
       if (it.document_ref) badges.push(`<span class="badge badge-ref">${escapeHtml(it.document_ref)}</span>`);
       badges.push(`<span class="badge badge-score">Relevancia: ${it.relevance_score}/100</span>`);
 
-      const catTags = (it.category_names || [])
+      const visibleCats = (it.category_names || []).filter((c) => !allowedCatNames.size || allowedCatNames.has(c));
+      const catTags = (visibleCats.length ? visibleCats : it.category_names || [])
         .map((c) => `<span class="item-cat-tag">${escapeHtml(c)}</span>`)
         .join("");
 
@@ -731,6 +764,12 @@
     state.source_id = els.filterSource.value;
     fetchState();
   });
+  if (els.filterDays) {
+    els.filterDays.addEventListener("change", () => {
+      state.days = els.filterDays.value;
+      fetchState();
+    });
+  }
   els.filterSort.addEventListener("change", () => {
     state.sort_by = els.filterSort.value;
     fetchState();
@@ -774,7 +813,11 @@
     fetchState();
   });
   els.btnMarkAllRead.addEventListener("click", async () => {
-    const res = await fetch("/api/items/mark-all-read", { method: "POST" });
+    const res = await fetch("/api/items/mark-all-read", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ module: state.module }),
+    });
     if (res.status === 401) {
       window.location.href = "/login";
       return;
@@ -796,15 +839,24 @@
   });
 
   function renderSourcesModal() {
-    const sources = (state.data && state.data.sources) || [];
+    const sources = (state.data && (state.data.all_sources || state.data.sources)) || [];
     els.sourcesManagerList.innerHTML = "";
     for (const src of sources) {
+      const mods = Array.isArray(src.modules) && src.modules.length ? src.modules : ["ado"];
+      const modBadges = mods
+        .map((m) =>
+          m === "kontrolling"
+            ? `<span class="badge badge-ctrl">Kontrolling</span>`
+            : `<span class="badge badge-new">Adó</span>`
+        )
+        .join("");
       const row = document.createElement("div");
       row.className = "src-mgr-row";
       row.innerHTML = `
         <div>
           <strong>${escapeHtml(src.name)}</strong>
           <span class="badge ${src.jurisdiction === "EU" ? "badge-eu" : "badge-hu"}">${escapeHtml(src.jurisdiction)}</span>
+          ${modBadges}
           <div class="small muted">${escapeHtml(src.url)}</div>
           ${src.description ? `<div class="small muted">${escapeHtml(src.description)}</div>` : ""}
         </div>
@@ -839,11 +891,17 @@
 
   els.formAddSource.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const modChoice = document.getElementById("new-src-module")?.value || "current";
+    let modules = [state.module];
+    if (modChoice === "both") modules = ["ado", "kontrolling"];
+    else if (modChoice === "ado" || modChoice === "kontrolling") modules = [modChoice];
+
     const payload = {
       name: document.getElementById("new-src-name").value.trim(),
       url: document.getElementById("new-src-url").value.trim(),
       jurisdiction: document.getElementById("new-src-jur").value,
       adapter: document.getElementById("new-src-adapter").value,
+      modules,
     };
     const res = await fetch("/api/sources", {
       method: "POST",
@@ -861,19 +919,41 @@
     }
   });
 
-  // Kulcsszavak & Ütemezés modal
+  // Kulcsszavak, Ütemezés & Értesítések modal
   els.btnSettings.addEventListener("click", () => {
     const data = state.data || {};
     state.draftKeywords = [...(data.custom_keywords || [])];
     els.autoScanSelect.value = String(data.auto_scan_interval_minutes || 0);
     renderBuiltinCats(data.categories || []);
     renderDraftKeywords();
+    populateNotificationFields(data.notifications);
     els.modalSettings.classList.remove("hidden");
   });
 
+  function populateNotificationFields(notif) {
+    if (!els.settingsNotificationsSection || !isAdminUser || !notif) return;
+    els.chkNotifyEnabled.checked = Boolean(notif.notify_enabled);
+    els.chkNotifyOnScan.checked = notif.notify_on_scan !== false;
+    els.chkNotifyOnComments.checked = Boolean(notif.notify_on_comments);
+    els.inpNotifyMinRel.value = String(notif.notify_min_relevance || 12);
+    els.inpNotifyWebhook.value = "";
+    els.inpNotifyWebhook.placeholder = notif.has_webhook
+      ? `Mentve (${notif.webhook_preview || "***"}) — írj be újat a cseréhez`
+      : "https://... (MS Teams / Slack / Webhook URL)";
+    els.inpSmtpHost.value = notif.smtp_host || "";
+    els.inpSmtpPort.value = String(notif.smtp_port || 587);
+    els.inpSmtpUser.value = notif.smtp_user || "";
+    els.inpSmtpPass.value = "";
+    els.inpSmtpPass.placeholder = notif.has_smtp_pass
+      ? "Jelszó mentve — hagyd üresen, ha változatlan"
+      : "SMTP jelszó / alkalmazásjelszó";
+    els.inpSmtpFrom.value = notif.smtp_from || "";
+    els.inpNotifyEmails.value = Array.isArray(notif.notify_emails) ? notif.notify_emails.join(", ") : "";
+  }
+
   function renderBuiltinCats(cats) {
     els.builtinCatsList.innerHTML = cats
-      .filter((c) => c.id !== "egyeni")
+      .filter((c) => c.id !== "egyeni" && c.id !== "egyeni_ctrl")
       .map(
         (c) => `
         <div class="builtin-cat-box">
@@ -932,6 +1012,33 @@
     }
   });
 
+  function collectSettingsPayload(shouldRescan) {
+    const payload = {
+      module: state.module,
+      custom_keywords: state.draftKeywords,
+      auto_scan_interval_minutes: Number(els.autoScanSelect.value || 0),
+      rescan: shouldRescan,
+    };
+    if (isAdminUser && els.chkNotifyEnabled) {
+      payload.notifications = {
+        notify_enabled: Boolean(els.chkNotifyEnabled.checked),
+        notify_on_scan: Boolean(els.chkNotifyOnScan.checked),
+        notify_on_comments: Boolean(els.chkNotifyOnComments.checked),
+        notify_min_relevance: Number(els.inpNotifyMinRel.value || 12),
+        smtp_host: els.inpSmtpHost.value.trim(),
+        smtp_port: Number(els.inpSmtpPort.value || 587),
+        smtp_user: els.inpSmtpUser.value.trim(),
+        smtp_from: els.inpSmtpFrom.value.trim(),
+        notify_emails: els.inpNotifyEmails.value.trim(),
+      };
+      const wh = els.inpNotifyWebhook.value.trim();
+      if (wh) payload.notifications.notify_webhook_url = wh;
+      const sp = els.inpSmtpPass.value;
+      if (sp) payload.notifications.smtp_pass = sp;
+    }
+    return payload;
+  }
+
   els.btnSaveSettings.addEventListener("click", async () => {
     commitPendingKeywordInput();
     const prevKeywords = ((state.data && state.data.custom_keywords) || [])
@@ -946,11 +1053,7 @@
     const res = await fetch("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        custom_keywords: state.draftKeywords,
-        auto_scan_interval_minutes: Number(els.autoScanSelect.value || 0),
-        rescan: shouldRescan,
-      }),
+      body: JSON.stringify(collectSettingsPayload(shouldRescan)),
     });
     if (res.status === 401) {
       window.location.href = "/login";
@@ -971,14 +1074,76 @@
       } else {
         showToast("Beállítások mentve.");
       }
+    } else {
+      const err = await res.json();
+      showToast(err.error || "Hiba a mentéskor.");
     }
   });
 
-  // Kijelentkezés & Csoportkezelés
+  if (els.btnTestNotification) {
+    els.btnTestNotification.addEventListener("click", async () => {
+      commitPendingKeywordInput();
+      await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(collectSettingsPayload(false)),
+      });
+      const res = await fetch("/api/notifications/test", { method: "POST" });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      const data = await res.json();
+      showToast(data.message || data.error || "Teszt értesítés elküldve.");
+      await fetchState();
+    });
+  }
+
+  // Kijelentkezés, Jelszócsere & Csoportkezelés
   if (els.btnLogout) {
     els.btnLogout.addEventListener("click", async () => {
       await fetch("/api/auth/logout", { method: "POST" });
       window.location.href = "/login";
+    });
+  }
+
+  if (els.btnChangePassword && els.modalChangePassword) {
+    els.btnChangePassword.addEventListener("click", () => {
+      els.formChangePassword?.reset();
+      els.modalChangePassword.classList.remove("hidden");
+    });
+  }
+
+  if (els.formChangePassword) {
+    els.formChangePassword.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const currentPassword = document.getElementById("cp-current").value;
+      const newPassword = document.getElementById("cp-new").value;
+      const confirmPassword = document.getElementById("cp-confirm").value;
+      if (newPassword !== confirmPassword) {
+        showToast("Az új jelszavak nem egyeznek.");
+        return;
+      }
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      const data = await res.json();
+      if (res.ok) {
+        els.formChangePassword.reset();
+        els.modalChangePassword.classList.add("hidden");
+        showToast(data.message || "Jelszó sikeresen módosítva.");
+      } else {
+        showToast(data.error || "Nem sikerült módosítani a jelszót.");
+      }
     });
   }
 
@@ -988,6 +1153,7 @@
     const data = await res.json();
     els.usersManagerList.innerHTML = "";
     for (const u of data.users || []) {
+      const mods = new Set(Array.isArray(u.allowed_modules) && u.allowed_modules.length ? u.allowed_modules : ["ado"]);
       const row = document.createElement("div");
       row.className = "src-mgr-row";
       row.innerHTML = `
@@ -996,8 +1162,41 @@
           <span class="muted small">(@${escapeHtml(u.username)})</span>
           ${u.is_admin ? `<span class="badge badge-eu">Admin</span>` : ""}
         </div>
-        <button type="button" class="btn btn-ghost btn-sm btn-del-user">Törlés</button>
+        <div class="item-actions">
+          <label class="toggle-chip">
+            <input type="checkbox" class="user-mod-cb" data-mod="ado" ${mods.has("ado") ? "checked" : ""}> Adó
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" class="user-mod-cb" data-mod="kontrolling" ${mods.has("kontrolling") ? "checked" : ""}> Kontrolling
+          </label>
+          <button type="button" class="btn btn-ghost btn-sm btn-del-user">Törlés</button>
+        </div>
       `;
+      row.querySelectorAll(".user-mod-cb").forEach((cb) => {
+        cb.addEventListener("change", async () => {
+          const selected = Array.from(row.querySelectorAll(".user-mod-cb"))
+            .filter((el) => el.checked)
+            .map((el) => el.getAttribute("data-mod"));
+          if (!selected.length) {
+            cb.checked = true;
+            showToast("Legalább egy modult engedélyezni kell.");
+            return;
+          }
+          const patchRes = await fetch(`/api/users/${u.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ allowed_modules: selected }),
+          });
+          if (patchRes.ok) {
+            showToast(`Jogosultság frissítve (@${u.username}).`);
+            renderUsersModal();
+          } else {
+            const err = await patchRes.json();
+            showToast(err.error || "Nem sikerült módosítani.");
+            renderUsersModal();
+          }
+        });
+      });
       row.querySelector(".btn-del-user").addEventListener("click", async () => {
         const delRes = await fetch(`/api/users/${u.id}`, { method: "DELETE" });
         if (delRes.ok) {
@@ -1022,11 +1221,19 @@
   if (els.formAddUser) {
     els.formAddUser.addEventListener("submit", async (e) => {
       e.preventDefault();
+      const mods = [];
+      if (document.getElementById("new-user-mod-ado")?.checked) mods.push("ado");
+      if (document.getElementById("new-user-mod-kontrolling")?.checked) mods.push("kontrolling");
+      if (!mods.length) {
+        showToast("Legalább egy modult válassz ki az új felhasználónak.");
+        return;
+      }
       const payload = {
         username: document.getElementById("new-user-username").value.trim(),
         display_name: document.getElementById("new-user-display").value.trim(),
         password: document.getElementById("new-user-password").value,
         is_admin: document.getElementById("new-user-admin").checked,
+        allowed_modules: mods,
       };
       const res = await fetch("/api/users", {
         method: "POST",
@@ -1035,6 +1242,8 @@
       });
       if (res.ok) {
         els.formAddUser.reset();
+        const cbAdo = document.getElementById("new-user-mod-ado");
+        if (cbAdo) cbAdo.checked = true;
         showToast("Csoporttag létrehozva.");
         renderUsersModal();
       } else {
@@ -1046,7 +1255,7 @@
 
   // Megjegyzések & Értesítések modal
   async function loadAndRenderCommentsModal() {
-    const res = await fetch("/api/comments/alerts");
+    const res = await fetch(`/api/comments/alerts?module=${encodeURIComponent(state.module)}`);
     if (res.status === 401) {
       window.location.href = "/login";
       return;
@@ -1088,7 +1297,7 @@
           await fetch("/api/comments/alerts/read", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ comment_id: c.id }),
+            body: JSON.stringify({ comment_id: c.id, module: state.module }),
           });
         }
         els.modalComments.classList.add("hidden");
@@ -1100,6 +1309,7 @@
           state.category = "";
           state.jurisdiction = "";
           state.source_id = "";
+          state.days = "";
           state.search = "";
           state.only_new = false;
           state.only_unread = false;
@@ -1110,6 +1320,7 @@
           if (els.filterSearch) els.filterSearch.value = "";
           if (els.filterJurisdiction) els.filterJurisdiction.value = "";
           if (els.filterSource) els.filterSource.value = "";
+          if (els.filterDays) els.filterDays.value = "";
           if (els.filterOnlyNew) els.filterOnlyNew.checked = false;
           if (els.filterOnlyEffective) els.filterOnlyEffective.checked = false;
           if (els.filterOnlyUnread) els.filterOnlyUnread.checked = false;
@@ -1144,7 +1355,7 @@
       const res = await fetch("/api/comments/alerts/read", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ module: state.module }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -1157,7 +1368,7 @@
 
   setInterval(async () => {
     try {
-      const res = await fetch("/api/comments/alerts");
+      const res = await fetch(`/api/comments/alerts?module=${encodeURIComponent(state.module)}`);
       if (!res.ok) return;
       const alertsData = await res.json();
       renderCommentsAlert(alertsData, true);
@@ -1170,13 +1381,13 @@
   // Kilépés (csak lokális asztali módban)
   if (els.btnShutdown) {
     els.btnShutdown.addEventListener("click", async () => {
-      if (!confirm("Biztosan leállítod az ADÓ Agent alkalmazást?")) return;
+      if (!confirm("Biztosan leállítod az alkalmazást?")) return;
       try {
         await fetch("/api/shutdown", { method: "POST" });
       } catch (_) {}
       document.body.innerHTML = `
         <div style="max-width:560px;margin:80px auto;background:#fff;padding:30px;border-radius:14px;text-align:center;font-family:system-ui,sans-serif;border:1px solid #e2e8f0;">
-          <h2>ADÓ Agent leállítva</h2>
+          <h2>Alkalmazás leállítva</h2>
           <p style="color:#475569;">Ez a böngészőfül most bezárható.</p>
         </div>
       `;

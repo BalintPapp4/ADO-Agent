@@ -34,6 +34,8 @@ NJT_LAW_TITLES = {
     "2012-147-00-00": "2012. évi CXLVII. törvény a kisadózó vállalkozások tételes adójáról és a kisvállalati adóról (Kiva tv.)",
     "2016-68-00-00": "2016. évi LXVIII. törvény a jövedéki adóról (Jöt.)",
     "2000-100-00-00": "2000. évi C. törvény a számvitelről (Szt.)",
+    "2012-1-00-00": "2012. évi I. törvény a munka törvénykönyvéről (Mt.)",
+    "2023-108-00-00": "2023. évi CVIII. törvény a fenntarthatósági célú átvilágításról (ESG tv.)",
 }
 
 

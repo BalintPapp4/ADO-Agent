@@ -6,14 +6,25 @@
   <title>Bejelentkezés — {{ app_name }}</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body class="login-body">
+<body class="login-body {% if selected_module == 'kontrolling' %}module-kontrolling{% else %}module-ado{% endif %}">
   <main class="login-card">
     <div class="login-brand">
-      <div class="logo-badge">ADÓ</div>
+      <div class="logo-badge" id="login-logo-badge">{{ 'KTR' if selected_module == 'kontrolling' else 'ADÓ' }}</div>
       <div>
-        <h1>{{ app_name }} <span class="ver">v{{ version }}</span></h1>
-        <p class="muted small">Csoportos adójogi figyelő — bejelentkezés</p>
+        <h1 id="login-brand-title">{{ 'Kontrolling Agent' if selected_module == 'kontrolling' else app_name }} <span class="ver">v{{ version }}</span></h1>
+        <p class="muted small" id="login-brand-sub">
+          {{ 'Számvitel • IFRS • ESG • Munkaügy • Makró' if selected_module == 'kontrolling' else 'Csoportos adójogi figyelő — bejelentkezés' }}
+        </p>
       </div>
+    </div>
+
+    <div class="login-module-toggle" role="tablist" aria-label="Modul választása">
+      <button type="button" class="mod-toggle-btn {% if selected_module != 'kontrolling' %}active{% endif %}" data-module="ado">
+        Adó Agent
+      </button>
+      <button type="button" class="mod-toggle-btn {% if selected_module == 'kontrolling' %}active{% endif %}" data-module="kontrolling">
+        Kontrolling Agent
+      </button>
     </div>
 
     {% if error %}
@@ -27,6 +38,7 @@
     {% endif %}
 
     <form method="post" action="/login" class="login-form">
+      <input type="hidden" name="module" id="login-module-input" value="{{ selected_module or 'ado' }}">
       <label>
         <span>Felhasználónév</span>
         <input type="text" name="username" required autofocus autocomplete="username">
@@ -38,5 +50,34 @@
       <button type="submit" class="btn btn-primary login-submit">Belépés</button>
     </form>
   </main>
+
+  <script>
+    (() => {
+      const hidden = document.getElementById("login-module-input");
+      const badge = document.getElementById("login-logo-badge");
+      const title = document.getElementById("login-brand-title");
+      const sub = document.getElementById("login-brand-sub");
+      const btns = document.querySelectorAll(".mod-toggle-btn");
+      const verHtml = title ? title.querySelector(".ver")?.outerHTML || "" : "";
+
+      btns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const mod = btn.getAttribute("data-module") || "ado";
+          hidden.value = mod;
+          btns.forEach((b) => b.classList.toggle("active", b === btn));
+          document.body.classList.toggle("module-kontrolling", mod === "kontrolling");
+          document.body.classList.toggle("module-ado", mod !== "kontrolling");
+          if (badge) badge.textContent = mod === "kontrolling" ? "KTR" : "ADÓ";
+          if (title) title.innerHTML = `${mod === "kontrolling" ? "Kontrolling Agent" : "ADÓ Agent"} ${verHtml}`;
+          if (sub) {
+            sub.textContent =
+              mod === "kontrolling"
+                ? "Számvitel • IFRS • ESG • Munkaügy • Makró"
+                : "Csoportos adójogi figyelő — bejelentkezés";
+          }
+        });
+      });
+    })();
+  </script>
 </body>
 </html>

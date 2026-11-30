@@ -10,7 +10,8 @@ import secrets
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -19,12 +20,13 @@ from .classifier import (
     TaxClassifier,
     compute_effective_status,
     extract_timeline_states,
+    get_module_category_ids,
     match_hungarian_search,
     normalize_whitespace,
     strip_accents,
     strip_nav_boilerplate,
 )
-from .models import LegislativeItem, ScanSummary
+from .models import VALID_MODULES, LegislativeItem, ScanSummary, normalize_module, normalize_modules
 
 
 def _hu_fold(text: str) -> str:
@@ -101,6 +103,37 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
+_ISO_DATE_PREFIX_RE = re.compile(r"(\d{4})[-./](\d{1,2})[-./](\d{1,2})")
+
+
+def _parse_iso_date_prefix(val: str | None) -> str:
+    raw = (val or "").strip()
+    if not raw:
+        return ""
+    m = _ISO_DATE_PREFIX_RE.search(raw)
+    if m:
+        try:
+            d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+            return d.isoformat()
+        except ValueError:
+            pass
+    try:
+        dt = parsedate_to_datetime(raw)
+        return dt.date().isoformat()
+    except Exception:
+        return ""
+
+
+def _item_window_date(published_at: str | None, last_seen_at: str | None, first_seen_at: str | None) -> str:
+    """Normalizált YYYY-MM-DD dátum időablak-szűréshez (üres published_at esetén last/first_seen_at)."""
+    return (
+        _parse_iso_date_prefix(published_at)
+        or _parse_iso_date_prefix(last_seen_at)
+        or _parse_iso_date_prefix(first_seen_at)
+        or "1970-01-01"
+    )
+
+
 class Database:
     """Szálbiztos SQLite adattár a jogszabály-találatokhoz, felhasználókhoz és megjegyzésekhez."""
 
@@ -115,6 +148,7 @@ class Database:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.create_function("HU_CONTAINS", 2, _hu_contains)
+        conn.create_function("ITEM_WINDOW_DATE", 3, _item_window_date)
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         try:
@@ -141,6 +175,7 @@ class Database:
                     effective_date TEXT NOT NULL DEFAULT '',
                     effective_status TEXT NOT NULL DEFAULT '',
                     change_summary_json TEXT NOT NULL DEFAULT '[]',
+                    modules_json TEXT NOT NULL DEFAULT '["ado"]',
                     relevance_score INTEGER NOT NULL DEFAULT 0,
                     is_bill INTEGER NOT NULL DEFAULT 0,
                     categories_json TEXT NOT NULL DEFAULT '[]',
@@ -183,6 +218,7 @@ class Database:
                     display_name TEXT NOT NULL,
                     password_hash TEXT NOT NULL,
                     is_admin INTEGER NOT NULL DEFAULT 0,
+                    allowed_modules TEXT NOT NULL DEFAULT '["ado"]',
                     created_at TEXT NOT NULL
                 );
 
@@ -232,20 +268,41 @@ class Database:
                 ("effective_date", "TEXT NOT NULL DEFAULT ''"),
                 ("effective_status", "TEXT NOT NULL DEFAULT ''"),
                 ("change_summary_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("modules_json", 'TEXT NOT NULL DEFAULT \'["ado"]\''),
             ):
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE items ADD COLUMN {col_name} {col_def}")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_eff_status ON items(effective_status)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_eff_date ON items(effective_date)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_items_modules ON items(modules_json)")
+
+            user_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(users)").fetchall()
+            }
+            if "allowed_modules" not in user_cols:
+                conn.execute(
+                    'ALTER TABLE users ADD COLUMN allowed_modules TEXT NOT NULL DEFAULT \'["ado"]\''
+                )
+                # Meglévő adminok alapból férjenek hozzá az Adó és a Kontrolling modulhoz is
+                conn.execute(
+                    'UPDATE users SET allowed_modules = \'["ado", "kontrolling"]\' WHERE is_admin = 1'
+                )
 
     # ---------------- Felhasználók ----------------
 
     def _row_to_user(self, row: sqlite3.Row) -> dict[str, Any]:
+        raw_mods = row["allowed_modules"] if "allowed_modules" in row.keys() else '["ado"]'
+        try:
+            parsed_mods = json.loads(raw_mods or '["ado"]')
+        except Exception:
+            parsed_mods = ["ado"]
         return {
             "id": int(row["id"]),
             "username": row["username"],
             "display_name": row["display_name"],
             "is_admin": bool(row["is_admin"]),
+            "allowed_modules": normalize_modules(parsed_mods, default=["ado"]),
             "created_at": row["created_at"],
         }
 
@@ -255,6 +312,7 @@ class Database:
         password: str,
         display_name: str = "",
         is_admin: bool = False,
+        allowed_modules: list[str] | None = None,
     ) -> dict[str, Any]:
         uname = username.strip().lower()
         if not uname or len(uname) < 2:
@@ -262,16 +320,20 @@ class Database:
         if not password or len(password) < 4:
             raise ValueError("A jelszó legalább 4 karakter legyen.")
         dname = display_name.strip() or uname
+        mods = normalize_modules(
+            allowed_modules,
+            default=["ado", "kontrolling"] if is_admin else ["ado"],
+        )
         now = utc_now_iso()
         pw_hash = hash_password(password)
         with self._lock, self._connect() as conn:
             try:
                 cur = conn.execute(
                     """
-                    INSERT INTO users (username, display_name, password_hash, is_admin, created_at)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO users (username, display_name, password_hash, is_admin, allowed_modules, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (uname, dname, pw_hash, 1 if is_admin else 0, now),
+                    (uname, dname, pw_hash, 1 if is_admin else 0, json.dumps(mods), now),
                 )
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"A(z) '{uname}' felhasználónév már létezik.") from exc
@@ -285,6 +347,7 @@ class Database:
           felhasznalo:jelszo
           felhasznalo:jelszo:admin
           felhasznalo:jelszo:Megjelenített Név:admin
+          felhasznalo:jelszo:Megjelenített Név:user:ado,kontrolling
         Meglévő felhasználót nem ír felül.
         """
         created = 0
@@ -302,6 +365,7 @@ class Database:
                     continue
                 display_name = uname
                 is_admin = idx == 0
+                raw_mods: Any = None
                 if len(parts) == 3:
                     if parts[2].strip().lower() in ("admin", "user"):
                         is_admin = parts[2].strip().lower() == "admin"
@@ -311,20 +375,47 @@ class Database:
                     if parts[2].strip():
                         display_name = parts[2].strip()
                     is_admin = parts[3].strip().lower() == "admin"
+                    if len(parts) >= 5 and parts[4].strip():
+                        raw_mods = parts[4].strip()
 
+                mods = normalize_modules(
+                    raw_mods,
+                    default=["ado", "kontrolling"] if is_admin else ["ado"],
+                )
                 exists = conn.execute(
                     "SELECT id FROM users WHERE username = ?", (uname,)
                 ).fetchone()
                 if exists is None:
                     conn.execute(
                         """
-                        INSERT INTO users (username, display_name, password_hash, is_admin, created_at)
-                        VALUES (?, ?, ?, ?, ?)
+                        INSERT INTO users (username, display_name, password_hash, is_admin, allowed_modules, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
                         """,
-                        (uname, display_name, hash_password(pw), 1 if is_admin else 0, utc_now_iso()),
+                        (
+                            uname,
+                            display_name,
+                            hash_password(pw),
+                            1 if is_admin else 0,
+                            json.dumps(mods),
+                            utc_now_iso(),
+                        ),
                     )
                     created += 1
         return created
+
+    def update_user_modules(self, user_id: int, allowed_modules: list[str]) -> dict[str, Any] | None:
+        mods = normalize_modules(allowed_modules, default=[])
+        if not mods:
+            raise ValueError("Legalább egy modult (ado vagy kontrolling) engedélyezni kell.")
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET allowed_modules = ? WHERE id = ?",
+                (json.dumps(mods), user_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._row_to_user(row) if row else None
 
     def authenticate_user(self, username: str, password: str) -> dict[str, Any] | None:
         uname = username.strip().lower()
@@ -396,11 +487,11 @@ class Database:
                         INSERT INTO items (
                             item_key, title, url, source_id, source_name, jurisdiction,
                             summary, published_at, document_ref, status_label,
-                            effective_date, effective_status, change_summary_json,
+                            effective_date, effective_status, change_summary_json, modules_json,
                             relevance_score, is_bill, categories_json, category_names_json,
                             matched_keywords_json, content_hash, first_seen_at, last_seen_at,
                             is_new, is_updated, is_read, is_bookmarked, notes, raw_metadata_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, '', ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, '', ?)
                         """,
                         (
                             item.item_key,
@@ -416,6 +507,7 @@ class Database:
                             item.effective_date,
                             item.effective_status,
                             json.dumps(item.change_summary, ensure_ascii=False),
+                            json.dumps(normalize_modules(item.modules), ensure_ascii=False),
                             item.relevance_score,
                             1 if item.is_bill else 0,
                             json.dumps(item.categories, ensure_ascii=False),
@@ -472,6 +564,7 @@ class Database:
                             effective_date = ?,
                             effective_status = ?,
                             change_summary_json = ?,
+                            modules_json = ?,
                             relevance_score = ?,
                             is_bill = ?,
                             categories_json = ?,
@@ -497,6 +590,7 @@ class Database:
                             item.effective_date,
                             item.effective_status,
                             json.dumps(item.change_summary, ensure_ascii=False),
+                            json.dumps(normalize_modules(item.modules), ensure_ascii=False),
                             item.relevance_score,
                             1 if item.is_bill else 0,
                             json.dumps(item.categories, ensure_ascii=False),
@@ -677,22 +771,31 @@ class Database:
         self,
         viewer_user_id: int | None = None,
         limit: int = 50,
+        module: str = "",
     ) -> dict[str, Any]:
-        """Visszaadja a legfrissebb megjegyzéseket és az olvasatlan értesítések számát."""
+        """Visszaadja a legfrissebb megjegyzéseket és az olvasatlan értesítések számát (modulra szűrve)."""
         vkey = self._viewer_key(viewer_user_id)
+        mod = normalize_module(module, default="") if module else ""
+        mod_clause = "AND it.modules_json LIKE ?" if mod in VALID_MODULES else ""
+        mod_params: list[Any] = [f'%"{mod}"%'] if mod in VALID_MODULES else []
+
         with self._lock, self._connect() as conn:
             if viewer_user_id is not None:
-                unread_sql = """
+                unread_sql = f"""
                     SELECT COUNT(*) AS cnt
                     FROM item_comments ic
+                    JOIN items it ON it.item_key = ic.item_key
                     LEFT JOIN user_comment_reads ucr
                       ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
                     WHERE ucr.comment_id IS NULL
                       AND (ic.user_id IS NULL OR ic.user_id != ?)
+                      {mod_clause}
                 """
-                unread_count = int(conn.execute(unread_sql, (vkey, viewer_user_id)).fetchone()["cnt"])
+                unread_count = int(
+                    conn.execute(unread_sql, [vkey, viewer_user_id, *mod_params]).fetchone()["cnt"]
+                )
                 rows = conn.execute(
-                    """
+                    f"""
                     SELECT ic.id, ic.item_key, ic.user_id, ic.author_name, ic.body, ic.created_at,
                            it.title AS item_title, it.url AS item_url,
                            it.document_ref AS item_document_ref, it.source_name AS item_source_name,
@@ -702,22 +805,27 @@ class Database:
                     JOIN items it ON it.item_key = ic.item_key
                     LEFT JOIN user_comment_reads ucr
                       ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
+                    WHERE 1=1 {mod_clause}
                     ORDER BY is_unread DESC, ic.id DESC
                     LIMIT ?
                     """,
-                    (viewer_user_id, vkey, limit),
+                    [viewer_user_id, vkey, *mod_params, limit],
                 ).fetchall()
             else:
-                unread_sql = """
+                unread_sql = f"""
                     SELECT COUNT(*) AS cnt
                     FROM item_comments ic
+                    JOIN items it ON it.item_key = ic.item_key
                     LEFT JOIN user_comment_reads ucr
                       ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
                     WHERE ucr.comment_id IS NULL
+                      {mod_clause}
                 """
-                unread_count = int(conn.execute(unread_sql, (vkey,)).fetchone()["cnt"])
+                unread_count = int(
+                    conn.execute(unread_sql, [vkey, *mod_params]).fetchone()["cnt"]
+                )
                 rows = conn.execute(
-                    """
+                    f"""
                     SELECT ic.id, ic.item_key, ic.user_id, ic.author_name, ic.body, ic.created_at,
                            it.title AS item_title, it.url AS item_url,
                            it.document_ref AS item_document_ref, it.source_name AS item_source_name,
@@ -726,10 +834,11 @@ class Database:
                     JOIN items it ON it.item_key = ic.item_key
                     LEFT JOIN user_comment_reads ucr
                       ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
+                    WHERE 1=1 {mod_clause}
                     ORDER BY is_unread DESC, ic.id DESC
                     LIMIT ?
                     """,
-                    (vkey, limit),
+                    [vkey, *mod_params, limit],
                 ).fetchall()
 
         comments = [
@@ -754,9 +863,11 @@ class Database:
         self,
         viewer_user_id: int | None = None,
         comment_id: int | None = None,
+        module: str = "",
     ) -> int:
         """Egy vagy az összes megjegyzés olvasottnak jelölése az aktuális felhasználónál."""
         vkey = self._viewer_key(viewer_user_id)
+        mod = normalize_module(module, default="") if module else ""
         now = utc_now_iso()
         with self._lock, self._connect() as conn:
             if comment_id is not None:
@@ -768,6 +879,18 @@ class Database:
                     (vkey, now, int(comment_id)),
                 )
                 return cur.rowcount
+            if mod in VALID_MODULES:
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO user_comment_reads (viewer_key, comment_id, read_at)
+                    SELECT ?, ic.id, ?
+                    FROM item_comments ic
+                    JOIN items it ON it.item_key = ic.item_key
+                    WHERE it.modules_json LIKE ?
+                    """,
+                    (vkey, now, f'%"{mod}"%'),
+                )
+                return cur.rowcount
             cur = conn.execute(
                 """
                 INSERT OR IGNORE INTO user_comment_reads (viewer_key, comment_id, read_at)
@@ -776,6 +899,23 @@ class Database:
                 (vkey, now),
             )
             return cur.rowcount
+
+    def get_item_summary_and_modules(self, item_key: str) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT item_key, title, url, source_name, document_ref, modules_json FROM items WHERE item_key = ?",
+                (item_key,),
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "item_key": row["item_key"],
+                "title": row["title"],
+                "url": row["url"],
+                "source_name": row["source_name"],
+                "document_ref": row["document_ref"],
+                "modules": normalize_modules(json.loads(row["modules_json"] or '["ado"]')),
+            }
 
     def delete_comment(
         self,
@@ -828,6 +968,8 @@ class Database:
         only_bills: bool = False,
         only_bookmarked: bool = False,
         only_effective_changes: bool = False,
+        module: str = "",
+        days: int | None = None,
         sort_by: str = "relevance",
         limit: int = 500,
         user_id: int | None = None,
@@ -854,6 +996,16 @@ class Database:
             new_expr = "items.is_new"
             upd_expr = "items.is_updated"
 
+        mod = normalize_module(module, default="") if module else ""
+        if mod in VALID_MODULES:
+            clauses.append("items.modules_json LIKE ?")
+            params.append(f'%"{mod}"%')
+        if days is not None and int(days) > 0:
+            cutoff = (date.today() - timedelta(days=int(days))).isoformat()
+            clauses.append(
+                "ITEM_WINDOW_DATE(items.published_at, items.last_seen_at, items.first_seen_at) >= ?"
+            )
+            params.append(cutoff)
         if jurisdiction and jurisdiction.upper() in ("HU", "EU"):
             clauses.append("items.jurisdiction = ?")
             params.append(jurisdiction.upper())
@@ -942,6 +1094,8 @@ class Database:
             for c in json.loads(raw_changes or "[]")
             if strip_nav_boilerplate(c) and not re.match(r"^\d{1,2}\.\)\s", strip_nav_boilerplate(c))
         ]
+        raw_modules = row["modules_json"] if "modules_json" in row.keys() else '["ado"]'
+        modules = normalize_modules(json.loads(raw_modules or '["ado"]'))
 
         return LegislativeItem(
             item_key=row["item_key"],
@@ -957,6 +1111,7 @@ class Database:
             effective_date=eff_date,
             effective_status=eff_status,
             change_summary=clean_changes,
+            modules=modules,
             relevance_score=int(row["relevance_score"]),
             is_bill=bool(row["is_bill"]),
             categories=json.loads(row["categories_json"] or "[]"),
@@ -1039,23 +1194,29 @@ class Database:
             )
             return cur.rowcount > 0
 
-    def mark_all_read(self, user_id: int | None = None) -> int:
+    def mark_all_read(self, user_id: int | None = None, module: str = "") -> int:
+        mod = normalize_module(module, default="") if module else ""
+        mod_where = " WHERE modules_json LIKE ?" if mod in VALID_MODULES else ""
+        mod_params: list[Any] = [f'%"{mod}"%'] if mod in VALID_MODULES else []
         if user_id is not None:
             now = utc_now_iso()
             with self._lock, self._connect() as conn:
                 cur = conn.execute(
-                    """
+                    f"""
                     INSERT INTO user_item_states (user_id, item_key, is_read, is_bookmarked, updated_at)
-                    SELECT ?, item_key, 1, 0, ? FROM items
+                    SELECT ?, item_key, 1, 0, ? FROM items{mod_where}
                     ON CONFLICT(user_id, item_key) DO UPDATE SET
                         is_read = 1,
                         updated_at = excluded.updated_at
                     """,
-                    (user_id, now),
+                    [user_id, now, *mod_params],
                 )
                 return cur.rowcount
         with self._lock, self._connect() as conn:
-            cur = conn.execute("UPDATE items SET is_read = 1, is_new = 0, is_updated = 0")
+            cur = conn.execute(
+                f"UPDATE items SET is_read = 1, is_new = 0, is_updated = 0{mod_where}",
+                mod_params,
+            )
             return cur.rowcount
 
     def clear_items(self) -> int:
@@ -1068,10 +1229,15 @@ class Database:
         classifier: TaxClassifier,
         source_tax_context: dict[str, bool] | None = None,
         source_names: dict[str, str] | None = None,
+        controlling_classifier: TaxClassifier | None = None,
+        source_modules: dict[str, list[str]] | None = None,
     ) -> dict[str, int]:
-        """Meglévő tárolt elemek újracímkézése (pl. egyéni kulcsszavak mentésekor) állapotok megőrzésével."""
+        """Meglévő tárolt elemek újracímkézése (mindkét modul osztályozójával) állapotok megőrzésével."""
         tax_ctx = source_tax_context or {}
         src_names = source_names or {}
+        src_mods_map = source_modules or {}
+        ado_cat_ids = get_module_category_ids("ado")
+        ctrl_cat_ids = get_module_category_ids("kontrolling")
         updated_rows = 0
         custom_matched = 0
 
@@ -1080,7 +1246,7 @@ class Database:
                 """
                 SELECT item_key, title, url, source_id, source_name, jurisdiction,
                        summary, document_ref, relevance_score, is_bill,
-                       effective_date, effective_status, change_summary_json,
+                       effective_date, effective_status, change_summary_json, modules_json,
                        categories_json, category_names_json, matched_keywords_json,
                        raw_metadata_json
                 FROM items
@@ -1091,40 +1257,128 @@ class Database:
                 old_cats = json.loads(row["categories_json"] or "[]")
                 old_cat_names = json.loads(row["category_names_json"] or "[]")
                 old_kws = json.loads(row["matched_keywords_json"] or "[]")
+                old_modules = normalize_modules(json.loads(row["modules_json"] or '["ado"]'))
                 old_summary = row["summary"] or ""
                 clean_summary = strip_nav_boilerplate(old_summary)
+                allowed_mods = normalize_modules(src_mods_map.get(row["source_id"], old_modules))
+
                 always_tax = bool(
                     tax_ctx.get(row["source_id"], "NAV / adóhatósági tájékoztató" in old_kws)
                 )
-                res = classifier.classify(
-                    title=row["title"],
-                    summary=clean_summary,
-                    url=row["url"],
-                    jurisdiction=row["jurisdiction"],
-                    always_include_tax_context=always_tax,
+                ado_res = (
+                    classifier.classify(
+                        title=row["title"],
+                        summary=clean_summary,
+                        url=row["url"],
+                        jurisdiction=row["jurisdiction"],
+                        always_include_tax_context=always_tax,
+                    )
+                    if "ado" in allowed_mods
+                    else None
+                )
+                ctrl_res = (
+                    controlling_classifier.classify(
+                        title=row["title"],
+                        summary=clean_summary,
+                        url=row["url"],
+                        jurisdiction=row["jurisdiction"],
+                        always_include_tax_context=False,
+                    )
+                    if controlling_classifier is not None and "kontrolling" in allowed_mods
+                    else None
                 )
 
-                if res.relevant:
-                    new_cats = [m.category_id for m in res.category_matches]
-                    new_cat_names = [m.category_name for m in res.category_matches]
-                    new_kws = res.matched_keywords
-                    new_score = res.relevance_score
-                    new_bill = 1 if res.is_bill else 0
-                    new_doc_ref = res.document_ref or row["document_ref"]
-                else:
+                new_cats: list[str] = []
+                new_cat_names: list[str] = []
+                seen_cats: set[str] = set()
+                new_kws: list[str] = []
+                seen_kws: set[str] = set()
+                new_modules: list[str] = []
+                scores: list[int] = []
+                bill_flags: list[bool] = []
+                doc_refs: list[str] = []
+                eff_dates: list[str] = []
+                eff_statuses: list[str] = []
+                res_changes: list[str] = []
+
+                def _append_cat(cid: str, cname: str) -> None:
+                    if cid not in seen_cats:
+                        seen_cats.add(cid)
+                        new_cats.append(cid)
+                        new_cat_names.append(cname)
+
+                def _consume_result(mod_name: str, res_obj: Any) -> None:
+                    if mod_name not in new_modules:
+                        new_modules.append(mod_name)
+                    for m in res_obj.category_matches:
+                        _append_cat(m.category_id, m.category_name)
+                    for kw in res_obj.matched_keywords:
+                        if kw not in seen_kws:
+                            seen_kws.add(kw)
+                            new_kws.append(kw)
+                    scores.append(int(res_obj.relevance_score))
+                    bill_flags.append(bool(res_obj.is_bill))
+                    if res_obj.document_ref:
+                        doc_refs.append(res_obj.document_ref)
+                    if res_obj.effective_date:
+                        eff_dates.append(res_obj.effective_date)
+                    if res_obj.effective_status:
+                        eff_statuses.append(res_obj.effective_status)
+                    res_changes.extend(res_obj.change_summary)
+
+                if ado_res is not None and ado_res.relevant:
+                    _consume_result("ado", ado_res)
+                elif ado_res is None:
+                    # A forrás nem tartozik az Adó modulhoz, vagy nem futott rá Adó osztályozás
+                    pass
+
+                if ctrl_res is not None and ctrl_res.relevant:
+                    _consume_result("kontrolling", ctrl_res)
+                elif controlling_classifier is None:
+                    # Régi egylépcsős hívó esetén tartsuk meg a meglévő Kontrolling címkéket/modult
+                    had_ctrl_cats = False
+                    for cid, cname in zip(old_cats, old_cat_names):
+                        if cid in ctrl_cat_ids:
+                            _append_cat(cid, cname)
+                            had_ctrl_cats = True
+                    if "kontrolling" in old_modules or had_ctrl_cats:
+                        if "kontrolling" not in new_modules:
+                            new_modules.append("kontrolling")
+
+                if not new_cats:
                     # Ha korábban csak törölt egyéni kulcsszó miatt volt releváns, ne töröljük a sort
-                    # (olvasottság/megjegyzések megmaradnak), csak távolítsuk el az 'egyeni' címkét.
-                    new_cats = [c for c in old_cats if c != "egyeni"]
-                    new_cat_names = [n for n in old_cat_names if n != "Egyéni kulcsszavak"]
-                    new_kws = old_kws if not new_cats else [k for k in old_kws]
+                    # (olvasottság/megjegyzések megmaradnak), csak távolítsuk el az 'egyeni*' címkét.
+                    for cid, cname in zip(old_cats, old_cat_names):
+                        if cid not in ("egyeni", "egyeni_ctrl"):
+                            _append_cat(cid, cname)
+                    new_kws = list(old_kws)
                     new_score = int(row["relevance_score"])
                     new_bill = int(row["is_bill"])
                     new_doc_ref = row["document_ref"]
+                    if not new_modules:
+                        new_modules = list(old_modules)
+                else:
+                    new_score = max(scores) if scores else int(row["relevance_score"])
+                    new_bill = 1 if (any(bill_flags) or (not scores and row["is_bill"])) else 0
+                    new_doc_ref = (doc_refs[0] if doc_refs else "") or row["document_ref"]
+                    for kw in old_kws:
+                        if controlling_classifier is None and "kontrolling" in new_modules and kw not in seen_kws:
+                            if kw not in classifier.custom_keywords:
+                                seen_kws.add(kw)
+                                new_kws.append(kw)
+
+                new_modules = normalize_modules(new_modules or old_modules)
 
                 old_eff_date = row["effective_date"] or ""
-                new_eff_date = res.effective_date or old_eff_date
+                cand_eff_date = (eff_dates[0] if eff_dates else "") or (
+                    ado_res.effective_date if ado_res else ""
+                ) or (ctrl_res.effective_date if ctrl_res else "")
+                new_eff_date = cand_eff_date or old_eff_date
                 old_eff_status = row["effective_status"] or ""
-                new_eff_status = res.effective_status or compute_effective_status(new_eff_date)
+                cand_eff_status = (eff_statuses[0] if eff_statuses else "") or (
+                    ado_res.effective_status if ado_res else ""
+                ) or (ctrl_res.effective_status if ctrl_res else "")
+                new_eff_status = cand_eff_status or compute_effective_status(new_eff_date)
                 old_changes = json.loads(row["change_summary_json"] or "[]")
                 preserved_markers = [
                     strip_nav_boilerplate(c)
@@ -1135,14 +1389,20 @@ class Database:
                     )
                     and strip_nav_boilerplate(c)
                 ]
+                extra_changes = list(res_changes)
+                if not extra_changes:
+                    if ado_res is not None:
+                        extra_changes.extend(ado_res.change_summary)
+                    if ctrl_res is not None:
+                        extra_changes.extend(ctrl_res.change_summary)
                 merged_changes: list[str] = []
-                for c in (preserved_markers + res.change_summary):
+                for c in (preserved_markers + extra_changes):
                     cleaned_c = strip_nav_boilerplate(c)
                     if cleaned_c and cleaned_c not in merged_changes:
                         merged_changes.append(cleaned_c)
                 merged_changes = merged_changes[:6]
 
-                if "egyeni" in new_cats:
+                if "egyeni" in new_cats or "egyeni_ctrl" in new_cats:
                     custom_matched += 1
 
                 new_source_name = src_names.get(row["source_id"], row["source_name"]) or row["source_name"]
@@ -1161,6 +1421,7 @@ class Database:
                     new_cats != old_cats
                     or new_cat_names != old_cat_names
                     or new_kws != old_kws
+                    or new_modules != old_modules
                     or new_score != int(row["relevance_score"])
                     or new_bill != int(row["is_bill"])
                     or new_doc_ref != row["document_ref"]
@@ -1179,6 +1440,7 @@ class Database:
                             effective_date = ?,
                             effective_status = ?,
                             change_summary_json = ?,
+                            modules_json = ?,
                             categories_json = ?,
                             category_names_json = ?,
                             matched_keywords_json = ?,
@@ -1194,6 +1456,7 @@ class Database:
                             new_eff_date,
                             new_eff_status,
                             json.dumps(merged_changes, ensure_ascii=False),
+                            json.dumps(new_modules, ensure_ascii=False),
                             json.dumps(new_cats, ensure_ascii=False),
                             json.dumps(new_cat_names, ensure_ascii=False),
                             json.dumps(new_kws, ensure_ascii=False),
@@ -1212,12 +1475,19 @@ class Database:
             "custom_matched": custom_matched,
         }
 
-    def get_stats(self, user_id: int | None = None) -> dict[str, Any]:
+    def get_stats(self, user_id: int | None = None, module: str = "") -> dict[str, Any]:
         vkey = self._viewer_key(user_id)
+        mod = normalize_module(module, default="") if module else ""
+        has_mod = mod in VALID_MODULES
+        mod_where = " WHERE items.modules_json LIKE ?" if has_mod else ""
+        mod_and = " AND it.modules_json LIKE ?" if has_mod else ""
+        mod_params: list[Any] = [f'%"{mod}"%'] if has_mod else []
+        allowed_cats = get_module_category_ids(mod) if has_mod else None
+
         with self._lock, self._connect() as conn:
             if user_id is not None:
                 rows = conn.execute(
-                    """
+                    f"""
                     SELECT items.jurisdiction, items.source_id, items.is_bill,
                            items.is_new, items.is_updated, items.effective_status,
                            items.categories_json, items.notes,
@@ -1226,41 +1496,47 @@ class Database:
                     FROM items
                     LEFT JOIN user_item_states uis
                       ON uis.item_key = items.item_key AND uis.user_id = ?
+                    {mod_where}
                     """,
-                    (user_id,),
+                    [user_id, *mod_params],
                 ).fetchall()
                 unread_comments_count = int(
                     conn.execute(
-                        """
+                        f"""
                         SELECT COUNT(*) AS cnt
                         FROM item_comments ic
+                        JOIN items it ON it.item_key = ic.item_key
                         LEFT JOIN user_comment_reads ucr
                           ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
                         WHERE ucr.comment_id IS NULL
                           AND (ic.user_id IS NULL OR ic.user_id != ?)
+                          {mod_and}
                         """,
-                        (vkey, user_id),
+                        [vkey, user_id, *mod_params],
                     ).fetchone()["cnt"]
                 )
             else:
                 rows = conn.execute(
-                    """
+                    f"""
                     SELECT jurisdiction, source_id, is_bill, is_new, is_updated,
                            effective_status, categories_json, notes,
                            is_read AS eff_read, is_bookmarked AS eff_bookmarked
-                    FROM items
-                    """
+                    FROM items{mod_where}
+                    """,
+                    mod_params,
                 ).fetchall()
                 unread_comments_count = int(
                     conn.execute(
-                        """
+                        f"""
                         SELECT COUNT(*) AS cnt
                         FROM item_comments ic
+                        JOIN items it ON it.item_key = ic.item_key
                         LEFT JOIN user_comment_reads ucr
                           ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
                         WHERE ucr.comment_id IS NULL
+                          {mod_and}
                         """,
-                        (vkey,),
+                        [vkey, *mod_params],
                     ).fetchone()["cnt"]
                 )
 
@@ -1284,7 +1560,8 @@ class Database:
             s = r["source_id"]
             by_source[s] = by_source.get(s, 0) + 1
             for c in json.loads(r["categories_json"] or "[]"):
-                by_category[c] = by_category.get(c, 0) + 1
+                if allowed_cats is None or c in allowed_cats:
+                    by_category[c] = by_category.get(c, 0) + 1
 
         return {
             "total": total,

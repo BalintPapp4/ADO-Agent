@@ -259,3 +259,70 @@ def test_timeline_states_and_t_modosito_classification():
     assert match_hungarian_search(
         "T/12345/6 Egyes adótörvények módosítása", "t-modosito"
     ) is True
+
+
+def test_controlling_classifier_and_statutory_abbreviations():
+    from ado_agent.classifier import classify_multi_module, get_category_catalog, match_hungarian_search
+    from ado_agent.models import RawCandidate, SourceConfig
+
+    ctrl_clf = TaxClassifier(module="kontrolling", custom_keywords=["készletértékelés"])
+    ado_clf = TaxClassifier(module="ado", custom_keywords=["e-nyugta"])
+
+    # 6 kontrolling kategória
+    samples = [
+        ("2000. évi C. törvény a számvitelről: éves beszámoló, mérleg és céltartalék", "szamvitel"),
+        ("IFRS 18 és IAS 36 alkalmazása a konszolidált beszámolóban (EFRAG)", "ifrs"),
+        ("2023. évi CVIII. törvény: CSRD, ESRS és ESG fenntarthatósági jelentéstétel", "esg"),
+        ("2012. évi I. törvény (Mt.) módosítása: minimálbér, garantált bérminimum és munkaidőkeret", "ber_munkaugy"),
+        ("MNB jegybanki alapkamat és KSH infláció / bruttó átlagkereset gyorstájékoztató", "makro_mnb_ksh"),
+        ("Transzferár-dokumentáció, APA eljárás és vissza nem térítendő támogatás elszámolása", "arszab_tamogatas"),
+    ]
+    for text, expected_cat in samples:
+        res = ctrl_clf.classify(title=text, summary="")
+        assert res.relevant is True, text
+        assert expected_cat in {m.category_id for m in res.category_matches}, f"{expected_cat} hiányzik: {text}"
+
+    # Egyéni kulcsszavak szeparációja modulonként
+    custom_ctrl_res = ctrl_clf.classify(title="Új készletértékelési szabályok", summary="")
+    assert custom_ctrl_res.relevant is True
+    assert [m.category_id for m in custom_ctrl_res.category_matches] == ["egyeni_ctrl"]
+    assert ado_clf.classify(title="Új készletértékelési szabályok", summary="").relevant is False
+
+    # Kettős osztályozás megosztott forráson
+    shared_src = SourceConfig(
+        id="magyar_kozlony",
+        name="Magyar Közlöny",
+        adapter="magyarkozlony",
+        url="https://magyarkozlony.hu/",
+        jurisdiction="HU",
+        modules=["ado", "kontrolling"],
+    )
+    dual_item = classify_multi_module(
+        RawCandidate(
+            title="Az áfa törvény és a számviteli törvény (2000. évi C. tv.) módosítása",
+            url="https://magyarkozlony.hu/1",
+            summary="Általános forgalmi adó, mérleg és eredménykimutatás.",
+        ),
+        shared_src,
+        ado_clf,
+        ctrl_clf,
+    )
+    assert dual_item is not None
+    assert dual_item.modules == ["ado", "kontrolling"]
+    assert "szamvitel" in dual_item.categories
+
+    # Rövidítések és katalógus
+    assert match_hungarian_search("2012. évi I. törvény a munka törvénykönyvéről", "Mt") is True
+    assert match_hungarian_search("2023. évi CVIII. törvény a fenntarthatósági célokról", "ESG") is True
+    assert match_hungarian_search("Magyar Nemzeti Bank alapkamat döntése", "MNB") is True
+    assert match_hungarian_search("Központi Statisztikai Hivatal adatai", "KSH") is True
+    ctrl_cats = {c["id"] for c in get_category_catalog("kontrolling")}
+    assert ctrl_cats == {
+        "szamvitel",
+        "ifrs",
+        "esg",
+        "ber_munkaugy",
+        "makro_mnb_ksh",
+        "arszab_tamogatas",
+        "egyeni_ctrl",
+    }

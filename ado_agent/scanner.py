@@ -6,10 +6,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable
 
-from .classifier import TaxClassifier
+from .classifier import TaxClassifier, classify_multi_module
 from .config import AppConfig
 from .fetcher import HttpFetcher
 from .models import LegislativeItem, ScanSummary, SourceConfig, SourceScanResult
+from .notifier import notify_scan_digest
 from .sources.registry import build_adapter
 from .storage import Database, utc_now_iso
 
@@ -38,7 +39,14 @@ class TaxScanner:
         progress_cb: ProgressCallback | None = None,
     ) -> ScanSummary:
         started_at = utc_now_iso()
-        classifier = TaxClassifier(custom_keywords=self.config.custom_keywords)
+        ado_classifier = TaxClassifier(
+            custom_keywords=self.config.custom_keywords,
+            module="ado",
+        )
+        ctrl_classifier = TaxClassifier(
+            custom_keywords=self.config.controlling_custom_keywords,
+            module="kontrolling",
+        )
 
         enabled_sources = [s for s in self.config.sources if s.enabled]
         if source_ids:
@@ -75,7 +83,7 @@ class TaxScanner:
             matched: list[LegislativeItem] = []
             seen_keys: set[str] = set()
             for cand in out.candidates:
-                item = classifier.enrich_candidate(cand, src)
+                item = classify_multi_module(cand, src, ado_classifier, ctrl_classifier)
                 if item is not None and item.item_key not in seen_keys:
                     seen_keys.add(item.item_key)
                     matched.append(item)
@@ -99,7 +107,7 @@ class TaxScanner:
                 status = "ok"
                 msg = (
                     f"{len(out.candidates)} nyers elem feldolgozva, "
-                    f"{len(matched)} adózási találat."
+                    f"{len(matched)} releváns találat."
                 )
                 notes: list[str] = []
                 if out.warnings:
@@ -172,14 +180,21 @@ class TaxScanner:
                 total_new += n_cnt
                 total_updated += u_cnt
 
-        # Régebbi tárolt elemek címkéinek frissítése (pl. egyéni kulcsszavak / forrásnevek)
+        # Régebbi tárolt elemek címkéinek frissítése (mindkét modul osztályozójával)
         self.db.reclassify_items(
-            classifier,
+            ado_classifier,
             source_tax_context={s.id: s.always_include_tax_context for s in self.config.sources},
             source_names={s.id: s.name for s in self.config.sources},
+            controlling_classifier=ctrl_classifier,
+            source_modules={s.id: s.modules for s in self.config.sources},
         )
         promoted = self.db.sync_effective_transitions()
         total_updated += promoted
+
+        try:
+            notify_scan_digest(self.config, all_items)
+        except Exception:
+            pass
 
         succeeded = sum(1 for r in source_results if r.status == "ok")
         warnings = sum(1 for r in source_results if r.status == "warning")

@@ -6,6 +6,7 @@ from ..fetcher import HttpFetcher
 from ..models import SourceConfig
 from .adozona import AdozonaAdapter
 from .base import BaseSourceAdapter, GenericWebAdapter
+from .controlling import ControllingFeedAdapter
 from .eurlex import EurLexAdapter
 from .kormany import KormanyAdapter
 from .magyarkozlony import MagyarKozlonyAdapter
@@ -25,6 +26,7 @@ ADAPTER_MAP: dict[str, type[BaseSourceAdapter]] = {
     "magyarkozlony": MagyarKozlonyAdapter,
     "eurlex": EurLexAdapter,
     "adozona": AdozonaAdapter,
+    "controlling_feed": ControllingFeedAdapter,
     "rss": GenericWebAdapter,
     "web": GenericWebAdapter,
 }
@@ -42,6 +44,8 @@ def build_adapter(source: SourceConfig, fetcher: HttpFetcher) -> BaseSourceAdapt
             adapter_key = "njt"
         elif "adozona.hu" in low_url:
             adapter_key = "adozona"
+        elif "ksh.hu" in low_url or "mnb.hu" in low_url or "mkvk.hu" in low_url:
+            adapter_key = "controlling_feed"
         elif "parlament.hu" in low_url:
             adapter_key = "parlament"
         elif "magyarkozlony.hu" in low_url:
