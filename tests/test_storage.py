@@ -404,3 +404,137 @@ def test_comment_alerts_and_mark_read_flow(tmp_path: Path):
     assert local_alerts["unread_count"] >= 1
     db.mark_comments_read(viewer_user_id=None)
     assert db.get_comment_alerts(viewer_user_id=None)["unread_count"] == 0
+
+
+def test_legacy_users_migration_timeframe_days_and_dual_reclassify(tmp_path: Path):
+    import sqlite3
+    from datetime import date, timedelta
+
+    db_file = tmp_path / "legacy_users.db"
+    conn = sqlite3.connect(db_file)
+    conn.executescript(
+        """
+        CREATE TABLE items (
+            item_key TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            url TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            source_name TEXT NOT NULL,
+            jurisdiction TEXT NOT NULL,
+            summary TEXT NOT NULL DEFAULT '',
+            published_at TEXT NOT NULL DEFAULT '',
+            document_ref TEXT NOT NULL DEFAULT '',
+            status_label TEXT NOT NULL DEFAULT '',
+            relevance_score INTEGER NOT NULL DEFAULT 0,
+            is_bill INTEGER NOT NULL DEFAULT 0,
+            categories_json TEXT NOT NULL DEFAULT '[]',
+            category_names_json TEXT NOT NULL DEFAULT '[]',
+            matched_keywords_json TEXT NOT NULL DEFAULT '[]',
+            content_hash TEXT NOT NULL DEFAULT '',
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            is_new INTEGER NOT NULL DEFAULT 1,
+            is_updated INTEGER NOT NULL DEFAULT 0,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            is_bookmarked INTEGER NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT '',
+            raw_metadata_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            display_name TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            is_admin INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        INSERT INTO users (username, display_name, password_hash, is_admin, created_at)
+        VALUES ('balint', 'Bálint', 'hash1', 1, '2026-01-01 00:00:00 UTC'),
+               ('peter', 'Péter', 'hash2', 0, '2026-01-01 00:00:00 UTC');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    db = Database(db_file)
+    users = {u["username"]: u for u in db.list_users()}
+    assert users["balint"]["allowed_modules"] == ["ado", "kontrolling"]
+    assert users["peter"]["allowed_modules"] == ["ado"]
+
+    # Admin szándékos korlátozása később ne íródjon felül újraindításkor!
+    db.update_user_modules(users["balint"]["id"], ["ado"])
+    db_reopened = Database(db_file)
+    users2 = {u["username"]: u for u in db_reopened.list_users()}
+    assert users2["balint"]["allowed_modules"] == ["ado"]
+
+    # Időablak (days=30 / days=90) teszt: üres published_at -> last_seen_at fallback
+    today = date.today()
+    recent_date = (today - timedelta(days=5)).isoformat()
+    mid_date = (today - timedelta(days=50)).isoformat()
+    old_date = (today - timedelta(days=120)).isoformat()
+
+    ado_clf = TaxClassifier(module="ado")
+    ctrl_clf = TaxClassifier(module="kontrolling")
+    shared_src = SourceConfig(
+        id="magyar_kozlony",
+        name="Magyar Közlöny",
+        adapter="magyarkozlony",
+        url="https://magyarkozlony.hu/",
+        jurisdiction="HU",
+        modules=["ado", "kontrolling"],
+    )
+
+    from ado_agent.classifier import classify_multi_module
+
+    it_recent_no_pub = classify_multi_module(
+        RawCandidate(
+            title="2007. évi CXXVII. törvény (ÁFA) és 2000. évi C. törvény (Szt.) módosítása",
+            url="https://magyarkozlony.hu/recent",
+            summary="Mérleg, eredménykimutatás és általános forgalmi adó.",
+            published_at="",
+        ),
+        shared_src,
+        ado_clf,
+        ctrl_clf,
+    )
+    it_mid = classify_multi_module(
+        RawCandidate(
+            title="MNB alapkamat döntés",
+            url="https://mnb.hu/mid",
+            summary="Jegybanki alapkamat közlemény.",
+            published_at=mid_date,
+        ),
+        SourceConfig(id="mnb_hu", name="MNB", adapter="controlling_feed", url="https://mnb.hu/", jurisdiction="HU", modules=["kontrolling"]),
+        ado_clf,
+        ctrl_clf,
+    )
+    it_old = classify_multi_module(
+        RawCandidate(
+            title="Régi KSH gyorstájékoztató az inflációról",
+            url="https://ksh.hu/old",
+            summary="KSH infláció és fogyasztói árindex.",
+            published_at=old_date,
+        ),
+        SourceConfig(id="ksh_hu", name="KSH", adapter="controlling_feed", url="https://ksh.hu/", jurisdiction="HU", modules=["kontrolling"]),
+        ado_clf,
+        ctrl_clf,
+    )
+    assert it_recent_no_pub and it_mid and it_old
+    db_reopened.upsert_items([it_recent_no_pub], seen_at=f"{recent_date} 10:00:00 UTC")
+    db_reopened.upsert_items([it_mid, it_old], seen_at=f"{recent_date} 10:00:00 UTC")
+
+    assert len(db_reopened.query_items(module="kontrolling", days=30)) == 1
+    assert len(db_reopened.query_items(module="kontrolling", days=90)) == 2
+    assert len(db_reopened.query_items(module="kontrolling", days=None)) == 3
+
+    # Adó egyéni kulcsszó mentése -> reclassify_items mindkét modult futtatja, a Kontrolling címke NEM vész el!
+    reclass = db_reopened.reclassify_items(
+        TaxClassifier(module="ado", custom_keywords=["mérleg"]),
+        controlling_classifier=ctrl_clf,
+        source_modules={"magyar_kozlony": ["ado", "kontrolling"], "mnb_hu": ["kontrolling"], "ksh_hu": ["kontrolling"]},
+    )
+    assert reclass["total_items"] == 3
+    refreshed = db_reopened.query_items(module="kontrolling", search="CXXVII")[0]
+    assert refreshed.modules == ["ado", "kontrolling"]
+    assert "szamvitel" in refreshed.categories
+    assert "egyeni" in refreshed.categories

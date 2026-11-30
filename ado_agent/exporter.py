@@ -38,7 +38,21 @@ def _format_effective_status(it: LegislativeItem) -> str:
     return it.effective_date or ""
 
 
-def export_items_csv(items: list[LegislativeItem]) -> bytes:
+def _module_brand(module: str = "ado") -> tuple[str, str, str]:
+    if module == "kontrolling":
+        return (
+            "Kontrolling Agent",
+            "Kontrolling Találatok",
+            "Magyar és EU Számviteli, IFRS, ESG & Kontrolling Jelentés",
+        )
+    return (
+        "ADÓ Agent",
+        "Adózási Találatok",
+        "Magyar és EU Adózási Törvényjavaslat Jelentés",
+    )
+
+
+def export_items_csv(items: list[LegislativeItem], module: str = "ado") -> bytes:
     """UTF-8 BOM CSV, amelyet a magyar Excel is ékezethelyesen nyit meg."""
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=";", quoting=csv.QUOTE_MINIMAL)
@@ -88,13 +102,15 @@ def export_items_csv(items: list[LegislativeItem]) -> bytes:
 def export_items_xlsx(
     items: list[LegislativeItem],
     latest_run: dict[str, Any] | None = None,
+    module: str = "ado",
 ) -> bytes:
     """Formázott Excel (.xlsx) munkafüzet összefoglalóval, találatokkal és forrásállapottal."""
+    brand_name, sheet_title, _ = _module_brand(module)
     wb = Workbook()
 
     # 1. Munkalap: Találatok
     ws = wb.active
-    ws.title = "Adózási Találatok"
+    ws.title = sheet_title
 
     header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True, size=11)
@@ -168,7 +184,7 @@ def export_items_xlsx(
 
     # 2. Munkalap: Összesítő
     ws_sum = wb.create_sheet("Összesítő")
-    ws_sum.append(["ADÓ Agent — Jelentés Összesítő", ""])
+    ws_sum.append([f"{brand_name} — Jelentés Összesítő", ""])
     ws_sum.cell(row=1, column=1).font = Font(bold=True, size=14)
     ws_sum.append(["Exportálás ideje", datetime.now().strftime("%Y-%m-%d %H:%M:%S")])
     ws_sum.append(["Összes exportált találat", len(items)])
@@ -184,7 +200,7 @@ def export_items_xlsx(
 
     # 3. Munkalap: Forrás állapotok
     ws_src = wb.create_sheet("Forrás Állapotok")
-    src_headers = ["Forrás", "Joghatóság", "Állapot", "Nyers elemek", "Adózási találatok", "Új", "Idő (ms)", "Üzenet"]
+    src_headers = ["Forrás", "Joghatóság", "Állapot", "Nyers elemek", "Releváns találatok", "Új", "Idő (ms)", "Üzenet"]
     ws_src.append(src_headers)
     for col_idx in range(1, len(src_headers) + 1):
         c = ws_src.cell(row=1, column=col_idx)
@@ -211,8 +227,9 @@ def export_items_xlsx(
     return bio.getvalue()
 
 
-def export_items_json(items: list[LegislativeItem]) -> bytes:
+def export_items_json(items: list[LegislativeItem], module: str = "ado") -> bytes:
     payload = {
+        "module": module,
         "exported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "count": len(items),
         "items": [it.to_dict() for it in items],
@@ -220,9 +237,10 @@ def export_items_json(items: list[LegislativeItem]) -> bytes:
     return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 
 
-def export_items_markdown(items: list[LegislativeItem]) -> bytes:
+def export_items_markdown(items: list[LegislativeItem], module: str = "ado") -> bytes:
+    brand_name, _, subtitle = _module_brand(module)
     lines = [
-        "# ADÓ Agent — Magyar és EU Adózási Törvényjavaslat Jelentés",
+        f"# {brand_name} — {subtitle}",
         f"_Generálva: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}_",
         f"_Találatok száma: {len(items)}_",
         "",
@@ -258,7 +276,8 @@ def export_items_markdown(items: list[LegislativeItem]) -> bytes:
     return "\n".join(lines).encode("utf-8")
 
 
-def export_items_html(items: list[LegislativeItem]) -> bytes:
+def export_items_html(items: list[LegislativeItem], module: str = "ado") -> bytes:
+    brand_name, _, _ = _module_brand(module)
     rows_html: list[str] = []
     for it in items:
         badge = ""
@@ -301,7 +320,7 @@ def export_items_html(items: list[LegislativeItem]) -> bytes:
 <html lang="hu">
 <head>
 <meta charset="utf-8">
-<title>ADÓ Agent — Jelentés</title>
+<title>{html.escape(brand_name)} — Jelentés</title>
 <style>
   body {{ font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin: 24px auto; max-width: 1020px; background: #f8fafc; color: #0f172a; padding: 0 16px; }}
   h1 {{ margin-bottom: 4px; }}
@@ -325,7 +344,7 @@ def export_items_html(items: list[LegislativeItem]) -> bytes:
 </style>
 </head>
 <body>
-  <h1>ADÓ Agent — Összefoglaló Jelentés</h1>
+  <h1>{html.escape(brand_name)} — Összefoglaló Jelentés</h1>
   <p class="sub">Készült: {html.escape(datetime.now().strftime('%Y-%m-%d %H:%M:%S'))} • Találatok: {len(items)}</p>
   {''.join(rows_html) if rows_html else '<p>Nincs megjeleníthető találat.</p>'}
 </body>
@@ -338,19 +357,20 @@ def write_export_file(
     output_path: Path,
     items: list[LegislativeItem],
     latest_run: dict[str, Any] | None = None,
+    module: str = "ado",
 ) -> Path:
     fmt_low = fmt.lower().lstrip(".")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if fmt_low == "xlsx":
-        data = export_items_xlsx(items, latest_run=latest_run)
+        data = export_items_xlsx(items, latest_run=latest_run, module=module)
     elif fmt_low == "csv":
-        data = export_items_csv(items)
+        data = export_items_csv(items, module=module)
     elif fmt_low == "html":
-        data = export_items_html(items)
+        data = export_items_html(items, module=module)
     elif fmt_low in ("md", "markdown"):
-        data = export_items_markdown(items)
+        data = export_items_markdown(items, module=module)
     elif fmt_low == "json":
-        data = export_items_json(items)
+        data = export_items_json(items, module=module)
     else:
         raise ValueError(f"Ismeretlen export formátum: {fmt}")
 

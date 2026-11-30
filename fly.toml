@@ -9,6 +9,7 @@ swap_size_mb = 512
   ADO_COOKIE_SECURE = "1"
   ADO_WEB_MODE = "1"
   ADO_DEFAULT_AUTO_SCAN_MINUTES = "360"
+  ADO_MAX_WORKERS = "3"
 
 [mounts]
   source = "ado_agent_data"

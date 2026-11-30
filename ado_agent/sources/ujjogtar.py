@@ -33,6 +33,8 @@ UJJOGTAR_KEY_STATUTES: tuple[tuple[str, str], ...] = (
     ("2012. évi CXLVII. törvény", "a kisvállalati adóról (Kiva tv.)"),
     ("2016. évi LXVIII. törvény", "a jövedéki adóról (Jöt.)"),
     ("2000. évi C. törvény", "a számvitelről (Szt.)"),
+    ("2012. évi I. törvény", "a munka törvénykönyvéről (Mt.)"),
+    ("2023. évi CVIII. törvény", "az ESG törvényről és fenntarthatósági jelentéstételről (ESG tv.)"),
     ("2008. évi LXVII. törvény", "az energiaellátók jövedelemadójáról (Robin Hood adó)"),
 )
 

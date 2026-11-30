@@ -338,7 +338,7 @@ body {
 
 .filters-row {
   display: grid;
-  grid-template-columns: minmax(240px, 2fr) repeat(3, minmax(170px, 1fr));
+  grid-template-columns: minmax(220px, 2fr) repeat(4, minmax(145px, 1fr));
   gap: 10px;
 }
 
@@ -683,7 +683,7 @@ mark {
 
 .add-source-form {
   display: grid;
-  grid-template-columns: 1.2fr 1.5fr 0.8fr 0.9fr auto;
+  grid-template-columns: 1.1fr 1.4fr 0.7fr 0.85fr 0.95fr auto;
   gap: 8px;
 }
 
@@ -1034,4 +1034,163 @@ mark {
 .item-card.flash-focus {
   outline: 3px solid #f59e0b;
   box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.18);
+}
+
+/* Modul-témák (Adó = zöld, Kontrolling = kék/indigo) & Modulváltó */
+body.module-kontrolling {
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+}
+
+body.module-kontrolling .topbar {
+  background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
+}
+
+body.module-kontrolling .logo-badge {
+  background: linear-gradient(135deg, #2563eb, #4f46e5);
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.38);
+}
+
+body.module-kontrolling .progress-banner {
+  background: #1e3a8a;
+  border-top-color: #1d4ed8;
+}
+
+body.module-kontrolling .progress-fill {
+  background: #60a5fa;
+}
+
+.brand-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.module-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+
+.module-pill-ado {
+  background: rgba(22, 163, 74, 0.22);
+  color: #86efac;
+  border: 1px solid rgba(74, 222, 128, 0.45);
+}
+
+.module-pill-kontrolling {
+  background: rgba(79, 70, 229, 0.28);
+  color: #c7d2fe;
+  border: 1px solid rgba(129, 140, 248, 0.5);
+}
+
+.module-switcher {
+  display: inline-flex;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid #334155;
+  border-radius: 9px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.mod-switch-btn {
+  padding: 5px 11px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  text-decoration: none;
+  transition: background 0.15s, color 0.15s;
+}
+
+.mod-switch-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.mod-switch-btn.active {
+  background: var(--primary);
+  color: #fff;
+}
+
+.login-module-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: #f1f5f9;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+  margin-bottom: 16px;
+}
+
+.mod-toggle-btn {
+  border: none;
+  background: transparent;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.mod-toggle-btn.active {
+  background: var(--primary);
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.15);
+}
+
+.badge-ctrl {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.modal-card-sm {
+  max-width: 440px;
+}
+
+.user-mod-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.notif-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+.notif-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.notif-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notif-grid input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.86rem;
+}
+
+.notif-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 6px;
 }

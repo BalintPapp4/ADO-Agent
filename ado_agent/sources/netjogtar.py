@@ -36,6 +36,8 @@ NETJOGTAR_KNOWN_TITLES: dict[str, str] = {
     "a1200147.tv": "2012. évi CXLVII. törvény - a kisadózó vállalkozások tételes adójáról és a kisvállalati adóról (Kiva)",
     "a1600068.tv": "2016. évi LXVIII. törvény - a jövedéki adóról (Jöt.)",
     "a0000100.tv": "2000. évi C. törvény - a számvitelről (Szt.)",
+    "a1200001.tv": "2012. évi I. törvény - a munka törvénykönyvéről (Mt.)",
+    "a2300108.tv": "2023. évi CVIII. törvény - a fenntarthatósági célú átvilágításról és ESG-ről (ESG tv.)",
 }
 
 
@@ -70,7 +72,7 @@ class NetJogtarAdapter(BaseSourceAdapter):
 
         if known_title and title and len(title) < len(known_title) and title.lower() not in known_title.lower():
             # Ha az oldal csak a rövid számot adta vissza (pl. "1991. évi LXXXII. törvény"), egészítsük ki
-            if not any(w in title.lower() for w in ("adó", "illeték", "végrehajt", "számvitel", "rendtartás")):
+            if not any(w in title.lower() for w in ("adó", "illeték", "végrehajt", "számvitel", "rendtartás", "munka", "esg", "fenntarthat")):
                 title = known_title
         elif known_title and (not title or len(title) < 28):
             title = known_title

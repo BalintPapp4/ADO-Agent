@@ -5,6 +5,31 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+VALID_MODULES: tuple[str, ...] = ("ado", "kontrolling")
+
+
+def normalize_module(value: str | None, default: str = "ado") -> str:
+    low = str(value or "").strip().lower()
+    if low in VALID_MODULES:
+        return low
+    return default
+
+
+def normalize_modules(raw: Any, default: list[str] | None = None) -> list[str]:
+    if isinstance(raw, str):
+        parts = [p.strip().lower() for p in raw.replace(";", ",").split(",") if p.strip()]
+    elif isinstance(raw, (list, tuple, set)):
+        parts = [str(p).strip().lower() for p in raw if str(p).strip()]
+    else:
+        parts = []
+    out: list[str] = []
+    for p in parts:
+        if p in VALID_MODULES and p not in out:
+            out.append(p)
+    if not out:
+        return list(default or ["ado"])
+    return out
+
 
 @dataclass
 class CategoryMatch:
@@ -55,6 +80,7 @@ class LegislativeItem:
     effective_date: str = ""  # ISO YYYY-MM-DD (pl. "2027-01-01")
     effective_status: str = ""  # "" | "upcoming" | "in_force"
     change_summary: list[str] = field(default_factory=list)
+    modules: list[str] = field(default_factory=lambda: ["ado"])
     raw_metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -86,6 +112,7 @@ class LegislativeItem:
             "effective_date": self.effective_date,
             "effective_status": self.effective_status,
             "change_summary": self.change_summary,
+            "modules": self.modules,
             "raw_metadata": self.raw_metadata,
         }
 
@@ -105,6 +132,7 @@ class SourceConfig:
     is_builtin: bool = True
     extra_urls: list[str] = field(default_factory=list)
     always_include_tax_context: bool = False
+    modules: list[str] = field(default_factory=lambda: ["ado"])
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -119,6 +147,7 @@ class SourceConfig:
             "is_builtin": self.is_builtin,
             "extra_urls": self.extra_urls,
             "always_include_tax_context": self.always_include_tax_context,
+            "modules": self.modules,
         }
 
     @classmethod
@@ -135,6 +164,7 @@ class SourceConfig:
             is_builtin=bool(data.get("is_builtin", False)),
             extra_urls=list(data.get("extra_urls", [])),
             always_include_tax_context=bool(data.get("always_include_tax_context", False)),
+            modules=normalize_modules(data.get("modules"), default=["ado"]),
         )
 
 

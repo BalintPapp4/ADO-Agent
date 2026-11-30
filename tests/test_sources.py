@@ -121,9 +121,48 @@ MOCK_EURLEX_RSS = """<?xml version="1.0" encoding="utf-8"?>
 </rss>
 """
 
+MOCK_KSH_RSS = """<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>KSH Gyorstájékoztatók</title>
+    <item>
+      <title>KSH gyorstájékoztató: Fogyasztói árak, infláció és bruttó átlagkereset 2026. október</title>
+      <link>https://www.ksh.hu/gyorstajekoztatok/far2610</link>
+      <description>A KSH adatai szerint a fogyasztói árindex és a reálkereset alakulása.</description>
+      <pubDate>Fri, 20 Nov 2026 08:30:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>
+"""
+
+MOCK_MNB_RSS = """<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel>
+    <title>MNB Sajtóközlemények</title>
+    <item>
+      <title>A Magyar Nemzeti Bank Monetáris Tanácsának döntése a jegybanki alapkamatról</title>
+      <link>https://www.mnb.hu/sajtoszoba/alapkamat-2026-11</link>
+      <description>MNB alapkamat, inflációs jelentés és késedelmi kamat referencia.</description>
+      <pubDate>Tue, 24 Nov 2026 14:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>
+"""
+
+MOCK_MKVK_HTML = """
+<html><body>
+  <article>
+    <h2><a href="/hirek/ifrs-esg-2027">Új számviteli törvény (Szt.), IFRS 18 és CSRD / ESG könyvvizsgálói útmutató</a></h2>
+    <p>A Magyar Könyvvizsgálói Kamara összefoglalója a beszámoló és fenntarthatósági jelentéstétel szabályairól.</p>
+  </article>
+</body></html>
+"""
+
 
 def _mock_handler(request: httpx.Request) -> httpx.Response:
     url = str(request.url)
+    if "news.google.com" in url:
+        return httpx.Response(200, text=MOCK_KSH_RSS, headers={"content-type": "application/rss+xml; charset=utf-8"})
     if "parlament.hu" in url:
         return httpx.Response(200, text=MOCK_PARLAMENT_HTML, headers={"content-type": "text/html; charset=utf-8"})
     if "kormany.hu" in url:
@@ -142,6 +181,12 @@ def _mock_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text=MOCK_KOZLONY_HTML, headers={"content-type": "text/html; charset=utf-8"})
     if "eur-lex.europa.eu" in url or "europarl.europa.eu" in url or "taxation-customs" in url:
         return httpx.Response(200, text=MOCK_EURLEX_RSS, headers={"content-type": "application/rss+xml; charset=utf-8"})
+    if "ksh.hu" in url:
+        return httpx.Response(200, text=MOCK_KSH_RSS, headers={"content-type": "application/rss+xml; charset=utf-8"})
+    if "mnb.hu" in url:
+        return httpx.Response(200, text=MOCK_MNB_RSS, headers={"content-type": "application/rss+xml; charset=utf-8"})
+    if "mkvk.hu" in url:
+        return httpx.Response(200, text=MOCK_MKVK_HTML, headers={"content-type": "text/html; charset=utf-8"})
     return httpx.Response(404, text="Not found")
 
 
@@ -155,9 +200,9 @@ def test_full_scanner_across_all_builtin_sources(tmp_path: Path):
 
     summary = scanner.run_scan()
 
-    assert summary.total_sources == 8  # 8 alapértelmezett aktív forrás (uj.jogtar.hu-val bővülve)
+    assert summary.total_sources == 11  # 8 közös/Adó + 3 új Kontrolling (ksh, mnb, mkvk) aktív forrás
     assert summary.failed_sources == 0
-    assert summary.total_matched >= 8
+    assert summary.total_matched >= 11
     assert summary.new_items == summary.total_matched
 
     items = db.query_items()
@@ -170,8 +215,17 @@ def test_full_scanner_across_all_builtin_sources(tmp_path: Path):
     assert "nav_gov_hu" in source_ids
     assert "magyar_kozlony" in source_ids
     assert "eur_lex_eu" in source_ids
+    assert "ksh_hu" in source_ids
+    assert "mnb_hu" in source_ids
+    assert "mkvk_hu" in source_ids
 
-    # Nem adós cikkek (sportcsarnok, közúti közlekedés) ne kerüljenek be!
+    ctrl_items = db.query_items(module="kontrolling")
+    ctrl_source_ids = {it.source_id for it in ctrl_items}
+    assert {"ksh_hu", "mnb_hu", "mkvk_hu"}.issubset(ctrl_source_ids)
+    # A csak adós nav_gov_hu ne kerüljön be a kontrolling nézetbe
+    assert "nav_gov_hu" not in ctrl_source_ids
+
+    # Nem releváns cikkek (sportcsarnok, közúti közlekedés) ne kerüljenek be!
     titles = " | ".join(it.title.lower() for it in items)
     assert "sportcsarnok" not in titles
     assert "közúti közlekedés" not in titles
@@ -522,3 +576,69 @@ def test_uj_jogtar_timeline_and_t_modosito_sources(tmp_path: Path):
     assert "2024-01-01" in tl.get("past", [])
     assert "2025-07-01" in tl.get("past", [])
     assert "2027-01-01" in tl.get("future", [])
+
+
+def test_single_fetch_dual_classification_ksh_fallback_and_max_workers_env(tmp_path: Path, monkeypatch):
+    import json
+
+    from ado_agent.models import SourceConfig
+
+    fetch_counts: dict[str, int] = {}
+
+    dual_kozlony_html = """
+    <html><body>
+      <div class="list">
+        <a href="/kozlony/2026-160.pdf">2026. évi CII. törvény az ÁFA (2007. évi CXXVII. tv.) és a számviteli törvény (2000. évi C. tv.) módosításáról</a>
+        <span>2026.11.25.</span>
+      </div>
+    </body></html>
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        fetch_counts[url] = fetch_counts.get(url, 0) + 1
+        if "news.google.com" in url:
+            return httpx.Response(200, text=MOCK_KSH_RSS, headers={"content-type": "application/rss+xml; charset=utf-8"})
+        if "ksh.hu" in url:
+            return httpx.Response(403, text="Forbidden")
+        if "mnb.hu" in url:
+            return httpx.Response(200, text=MOCK_MNB_RSS, headers={"content-type": "application/rss+xml; charset=utf-8"})
+        if "magyarkozlony.hu" in url:
+            return httpx.Response(200, text=dual_kozlony_html, headers={"content-type": "text/html; charset=utf-8"})
+        return httpx.Response(404, text="Not found")
+
+    kozlony_src = next(s for s in get_default_sources() if s.id == "magyar_kozlony")
+    kozlony_src = SourceConfig.from_dict({**kozlony_src.to_dict(), "extra_urls": []})
+    ksh_src = next(s for s in get_default_sources() if s.id == "ksh_hu")
+    mnb_src = next(s for s in get_default_sources() if s.id == "mnb_hu")
+
+    cfg = AppConfig(data_dir=tmp_path, sources=[kozlony_src, ksh_src, mnb_src])
+    db = Database(cfg.db_path)
+    scanner = TaxScanner(cfg, db, fetcher=HttpFetcher(client=httpx.Client(transport=httpx.MockTransport(handler))))
+    summary = scanner.run_scan()
+
+    assert summary.failed_sources == 0
+    # A megosztott Magyar Közlöny URL csak EGYSZER töltődött le a kettős osztályozás ellenére
+    assert fetch_counts[kozlony_src.url] == 1
+
+    # Egyetlen adatbázis-sor mindkét modulhoz!
+    kozlony_items = db.query_items(source_id="magyar_kozlony")
+    assert len(kozlony_items) == 1
+    assert kozlony_items[0].modules == ["ado", "kontrolling"]
+    assert len(db.query_items(module="ado", source_id="magyar_kozlony")) == 1
+    assert len(db.query_items(module="kontrolling", source_id="magyar_kozlony")) == 1
+
+    # KSH 403 esetén Google News RSS fallback működött és csak kontrollingban jelenik meg
+    ksh_items = db.query_items(source_id="ksh_hu")
+    assert len(ksh_items) == 1
+    assert ksh_items[0].modules == ["kontrolling"]
+    assert db.query_items(module="ado", source_id="ksh_hu") == []
+
+    # ADO_MAX_WORKERS mindig felülírja a config.json értékét
+    cfg.max_workers = 7
+    cfg.save()
+    monkeypatch.setenv("ADO_MAX_WORKERS", "3")
+    reloaded = AppConfig.load(data_dir=tmp_path)
+    assert reloaded.max_workers == 3
+    raw_saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert raw_saved["max_workers"] == 7
