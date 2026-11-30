@@ -14,6 +14,9 @@
     data: null,
     pollTimer: null,
     draftKeywords: [],
+    lastAlertUnreadCount: null,
+    focusItemKey: "",
+    commentAlerts: { unread_count: 0, comments: [] },
   };
 
   const els = {
@@ -21,6 +24,8 @@
     btnExportToggle: document.getElementById("btn-export-toggle"),
     exportMenu: document.getElementById("export-menu"),
     btnSources: document.getElementById("btn-sources"),
+    btnCommentsAlert: document.getElementById("btn-comments-alert"),
+    commentsAlertBadge: document.getElementById("comments-alert-badge"),
     btnSettings: document.getElementById("btn-settings"),
     btnShutdown: document.getElementById("btn-shutdown"),
     btnLogout: document.getElementById("btn-logout"),
@@ -55,6 +60,10 @@
     modalSources: document.getElementById("modal-sources"),
     sourcesManagerList: document.getElementById("sources-manager-list"),
     formAddSource: document.getElementById("form-add-source"),
+    modalComments: document.getElementById("modal-comments"),
+    commentsAlertsList: document.getElementById("comments-alerts-list"),
+    btnMarkCommentsRead: document.getElementById("btn-mark-comments-read"),
+    chkUnreadCommentsOnly: document.getElementById("chk-unread-comments-only"),
     modalSettings: document.getElementById("modal-settings"),
     builtinCatsList: document.getElementById("builtin-categories-list"),
     newKwInput: document.getElementById("new-kw-input"),
@@ -78,6 +87,40 @@
       .replaceAll("'", "&#039;");
   }
 
+  const ABBR_HIGHLIGHT_MAP = {
+    art: ["2017. évi CL.", "adózás rendjéről"],
+    gjt: ["1991. évi LXXXII.", "gépjárműadó", "cégautóadó"],
+    htv: ["1990. évi C.", "helyi adó", "iparűzési adó", "HIPA"],
+    vht: ["1994. évi LIII.", "bírósági végrehajtás"],
+    air: ["2017. évi CLI.", "adóigazgatási rendtartás"],
+    avt: ["2017. évi CLIII.", "adóhatóság által foganatosítandó"],
+    afa: ["2007. évi CXXVII.", "általános forgalmi adó"],
+    szja: ["1995. évi CXVII.", "személyi jövedelemadó"],
+    tao: ["1996. évi LXXXI.", "társasági adó"],
+    itv: ["1990. évi XCIII.", "illetékekről"],
+    tbj: ["2019. évi CXXII.", "társadalombiztosítás"],
+    szocho: ["2018. évi LII.", "szociális hozzájárulási adó"],
+    kiva: ["2012. évi CXLVII.", "kisvállalati adó"],
+    kata: ["2022. évi XIII.", "kisadózó"],
+    jot: ["2016. évi LXVIII.", "jövedéki adó"],
+    szt: ["2000. évi C.", "számvitelről"],
+    hpt: ["2013. évi CCXXXVII.", "hitelintézetekről"],
+    hipa: ["helyi iparűzési adó", "1990. évi C."],
+    "t/": ["T/", "törvényjavaslat", "módosító"],
+    "t-s": ["T/", "törvényjavaslat", "módosító"],
+    "t-modosito": ["T/", "törvényjavaslat", "módosító"],
+    "t-modositok": ["T/", "törvényjavaslat", "módosító"],
+    "t-javaslat": ["T/", "törvényjavaslat", "módosító"],
+  };
+
+  function foldHuBase(str) {
+    return String(str || "")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/^[.,;:!?()[\]{}]+|[.,;:!?()[\]{}]+$/g, "");
+  }
+
   function buildAccentTolerantPattern(kw, allowSeparators = false) {
     const map = {
       a: "[aá]",
@@ -98,12 +141,17 @@
     const chars = [...kw].map((ch) => {
       const low = ch.toLowerCase();
       if (kw.length >= 2 && map[low]) return map[low];
+      if (allowSeparators && ch === ".") return "\\.?";
       return ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     });
-    if (allowSeparators && chars.length >= 5 && chars.length <= 28) {
-      return chars.join("[-\\s]?");
+    const inner =
+      allowSeparators && chars.length >= 5 && chars.length <= 28
+        ? chars.join("[-.\\s]?")
+        : chars.join("");
+    if (/^[a-záéíóöőúüű]{2,4}$/i.test(kw)) {
+      return `(?<![a-z0-9áéíóöőúüű])${inner}(?![a-z0-9áéíóöőúüű])`;
     }
-    return chars.join("");
+    return inner;
   }
 
   function highlightText(rawText, keywords) {
@@ -114,7 +162,17 @@
           .map((t) => t.trim())
           .filter((t) => t.length >= 2)
       : [];
-    const allTerms = [...(keywords || []), ...searchTokens];
+    const expandedTokens = [];
+    for (const tok of searchTokens) {
+      expandedTokens.push(tok);
+      const base = foldHuBase(tok);
+      if (ABBR_HIGHLIGHT_MAP[base]) {
+        for (const exp of ABBR_HIGHLIGHT_MAP[base]) {
+          expandedTokens.push(exp);
+        }
+      }
+    }
+    const allTerms = [...(keywords || []), ...expandedTokens];
     if (!text || !allTerms.length) return escapeHtml(text);
     const seen = new Set();
     const sorted = [];
@@ -126,10 +184,10 @@
       sorted.push(k);
     }
     sorted.sort((a, b) => b.length - a.length);
-    const limited = sorted.slice(0, 14);
+    const limited = sorted.slice(0, 16);
     if (!limited.length) return escapeHtml(text);
     try {
-      const searchSet = new Set(searchTokens.map((t) => t.toLowerCase()));
+      const searchSet = new Set(expandedTokens.map((t) => t.toLowerCase()));
       const patterns = limited.map((k) =>
         buildAccentTolerantPattern(k, searchSet.has(k.toLowerCase()))
       );
@@ -205,11 +263,43 @@
 
   function renderAll(data) {
     renderKpis(data);
+    renderCommentsAlert(data.comment_alerts);
     renderSourcePills(data);
     renderSourceFilter(data);
     renderCategoryChips(data);
     renderItems(data);
     renderScanBanner(data.scan_status);
+  }
+
+  function renderCommentsAlert(alertsData, announceNew = false) {
+    if (!alertsData) return;
+    state.commentAlerts = alertsData;
+    const unread = Number(alertsData.unread_count || 0);
+    if (
+      announceNew &&
+      state.lastAlertUnreadCount !== null &&
+      unread > state.lastAlertUnreadCount &&
+      Array.isArray(alertsData.comments) &&
+      alertsData.comments.length
+    ) {
+      const newest = alertsData.comments.find((c) => c.is_unread) || alertsData.comments[0];
+      if (newest) {
+        showToast(`💬 Új megjegyzés (${newest.author_name}): ${newest.body.slice(0, 60)}`);
+      }
+    }
+    state.lastAlertUnreadCount = unread;
+
+    if (els.btnCommentsAlert && els.commentsAlertBadge) {
+      if (unread > 0) {
+        els.btnCommentsAlert.classList.add("has-alerts");
+        els.commentsAlertBadge.textContent = String(unread);
+        els.commentsAlertBadge.classList.remove("hidden");
+      } else {
+        els.btnCommentsAlert.classList.remove("has-alerts");
+        els.commentsAlertBadge.textContent = "0";
+        els.commentsAlertBadge.classList.add("hidden");
+      }
+    }
   }
 
   function renderKpis(data) {
@@ -329,6 +419,7 @@
     for (const it of items) {
       const card = document.createElement("article");
       card.className = "item-card";
+      card.dataset.itemKey = it.item_key;
       if (it.is_new) card.classList.add("is-new");
       else if (it.is_updated) card.classList.add("is-updated");
       if (it.is_read) card.classList.add("is-read");
@@ -347,7 +438,14 @@
       } else if (it.effective_date) {
         badges.push(`<span class="badge badge-ref">Hatályos: ${escapeHtml(it.effective_date)}</span>`);
       }
-      if (it.is_bill) badges.push(`<span class="badge badge-bill">Törvényjavaslat / Tervezet</span>`);
+      if (it.is_bill) {
+        const isTM =
+          (it.document_ref && /^T\/\d+/i.test(it.document_ref)) ||
+          /t-m[oó]dos[ií]t/i.test(`${it.title || ""} ${it.summary || ""}`);
+        badges.push(
+          `<span class="badge badge-bill">${isTM ? "T-módosító / Törvényjavaslat" : "Törvényjavaslat / Tervezet"}</span>`
+        );
+      }
       badges.push(
         `<span class="badge ${it.jurisdiction === "EU" ? "badge-eu" : "badge-hu"}">${escapeHtml(it.jurisdiction)}</span>`
       );
@@ -408,6 +506,23 @@
         )
         .join("");
 
+      const timeline = (it.raw_metadata && it.raw_metadata.timeline) || {};
+      const pastDates = Array.isArray(timeline.past) ? timeline.past : [];
+      const futureDates = Array.isArray(timeline.future) ? timeline.future : [];
+      const timelineHtml =
+        pastDates.length || futureDates.length
+          ? `<div class="timeline-pills">${pastDates
+              .map((d) => `<span class="badge badge-past" title="Korábbi / történeti hatályállapot">⏪ Korábbi: ${escapeHtml(d)}</span>`)
+              .join("")}${futureDates
+              .map((d) => `<span class="badge badge-future" title="Jövőbeli hatályállapot">⏩ Jövőbeli: ${escapeHtml(d)}</span>`)
+              .join("")}</div>`
+          : "";
+
+      const ujJogtarActionHtml =
+        it.jurisdiction === "HU"
+          ? `<a href="https://uj.jogtar.hu/" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" title="Megnyitás az Új Jogtárban (könnyű keresés, jövőbeli és korábbi időállapotok)">🕒 Új Jogtár</a>`
+          : "";
+
       const legacyNoteHtml = it.notes
         ? `<div class="comment-item"><div class="comment-header"><strong>Korábbi jegyzet</strong></div><div class="comment-body">${escapeHtml(it.notes)}</div></div>`
         : "";
@@ -422,6 +537,7 @@
           <a href="${escapeHtml(it.url)}" target="_blank" rel="noopener noreferrer">${highlightedTitle}</a>
         </h3>
         <div class="item-cats">${catTags}</div>
+        ${timelineHtml}
         ${effBannerHtml}
         ${changesHtml}
         ${it.summary ? `<p class="item-summary">${highlightedSummary}</p>` : ""}
@@ -430,6 +546,7 @@
             <strong>Kulcsszavak:</strong> ${escapeHtml((it.matched_keywords || []).join(", "))}
           </div>
           <div class="item-actions">
+            ${ujJogtarActionHtml}
             <button type="button" class="btn btn-ghost btn-sm btn-bookmark">${it.is_bookmarked ? "★ Kiemelt" : "☆ Kiemelés"}</button>
             <button type="button" class="btn btn-ghost btn-sm btn-read">${it.is_read ? "↩ Olvasatlanná" : "✓ Olvasott"}</button>
             <button type="button" class="btn btn-ghost btn-sm btn-comments-toggle">💬 Megjegyzések (${comments.length})</button>
@@ -492,6 +609,21 @@
       });
 
       els.itemsList.appendChild(card);
+    }
+
+    if (state.focusItemKey) {
+      const targetKey = state.focusItemKey;
+      state.focusItemKey = "";
+      const targetCard = Array.from(els.itemsList.children).find(
+        (el) => el.dataset && el.dataset.itemKey === targetKey
+      );
+      if (targetCard) {
+        const cSec = targetCard.querySelector(".comments-section");
+        if (cSec) cSec.classList.remove("hidden");
+        targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetCard.classList.add("flash-focus");
+        setTimeout(() => targetCard.classList.remove("flash-focus"), 2500);
+      }
     }
   }
 
@@ -911,6 +1043,129 @@
       }
     });
   }
+
+  // Megjegyzések & Értesítések modal
+  async function loadAndRenderCommentsModal() {
+    const res = await fetch("/api/comments/alerts");
+    if (res.status === 401) {
+      window.location.href = "/login";
+      return;
+    }
+    if (!res.ok) return;
+    const alertsData = await res.json();
+    renderCommentsAlert(alertsData, false);
+    renderCommentsAlertsList(alertsData);
+  }
+
+  function renderCommentsAlertsList(alertsData) {
+    if (!els.commentsAlertsList) return;
+    const onlyUnread = Boolean(els.chkUnreadCommentsOnly && els.chkUnreadCommentsOnly.checked);
+    const list = (alertsData && alertsData.comments ? alertsData.comments : []).filter(
+      (c) => !onlyUnread || c.is_unread
+    );
+    if (!list.length) {
+      els.commentsAlertsList.innerHTML = `<p class="muted small">${
+        onlyUnread ? "Nincs olvasatlan megjegyzés." : "Még nem érkezett megjegyzés egyetlen találathoz sem."
+      }</p>`;
+      return;
+    }
+    els.commentsAlertsList.innerHTML = "";
+    for (const c of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `comment-alert-row${c.is_unread ? " is-unread" : ""}`;
+      btn.innerHTML = `
+        <div class="comment-alert-meta">
+          ${c.is_unread ? `<span class="badge badge-new">ÚJ</span>` : `<span class="badge badge-ref">Olvasott</span>`}
+          <strong>${escapeHtml(c.author_name)}</strong>
+          <span class="muted">${escapeHtml(c.created_at)}</span>
+        </div>
+        <div class="comment-alert-body">${escapeHtml(c.body)}</div>
+        <div class="comment-alert-item">📄 ${escapeHtml(c.item_title)} ${c.source_name ? `(${escapeHtml(c.source_name)})` : ""}</div>
+      `;
+      btn.addEventListener("click", async () => {
+        if (c.is_unread) {
+          await fetch("/api/comments/alerts/read", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ comment_id: c.id }),
+          });
+        }
+        els.modalComments.classList.add("hidden");
+        state.focusItemKey = c.item_key;
+        const alreadyVisible = Array.from(els.itemsList.children).some(
+          (el) => el.dataset && el.dataset.itemKey === c.item_key
+        );
+        if (!alreadyVisible) {
+          state.category = "";
+          state.jurisdiction = "";
+          state.source_id = "";
+          state.search = "";
+          state.only_new = false;
+          state.only_unread = false;
+          state.only_read = false;
+          state.only_bills = false;
+          state.only_bookmarked = false;
+          state.only_effective_changes = false;
+          if (els.filterSearch) els.filterSearch.value = "";
+          if (els.filterJurisdiction) els.filterJurisdiction.value = "";
+          if (els.filterSource) els.filterSource.value = "";
+          if (els.filterOnlyNew) els.filterOnlyNew.checked = false;
+          if (els.filterOnlyEffective) els.filterOnlyEffective.checked = false;
+          if (els.filterOnlyUnread) els.filterOnlyUnread.checked = false;
+          if (els.filterOnlyRead) els.filterOnlyRead.checked = false;
+          if (els.filterOnlyBills) els.filterOnlyBills.checked = false;
+          if (els.filterOnlyBookmarked) els.filterOnlyBookmarked.checked = false;
+        }
+        await fetchState();
+      });
+      els.commentsAlertsList.appendChild(btn);
+    }
+  }
+
+  if (els.btnCommentsAlert) {
+    els.btnCommentsAlert.addEventListener("click", async () => {
+      if (state.commentAlerts && els.commentsAlertsList) {
+        renderCommentsAlertsList(state.commentAlerts);
+      }
+      els.modalComments.classList.remove("hidden");
+      await loadAndRenderCommentsModal();
+    });
+  }
+
+  if (els.chkUnreadCommentsOnly) {
+    els.chkUnreadCommentsOnly.addEventListener("change", () => {
+      renderCommentsAlertsList(state.commentAlerts);
+    });
+  }
+
+  if (els.btnMarkCommentsRead) {
+    els.btnMarkCommentsRead.addEventListener("click", async () => {
+      const res = await fetch("/api/comments/alerts/read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        renderCommentsAlert(data, false);
+        renderCommentsAlertsList(data);
+        showToast("Minden megjegyzés olvasottnak jelölve.");
+      }
+    });
+  }
+
+  setInterval(async () => {
+    try {
+      const res = await fetch("/api/comments/alerts");
+      if (!res.ok) return;
+      const alertsData = await res.json();
+      renderCommentsAlert(alertsData, true);
+      if (els.modalComments && !els.modalComments.classList.contains("hidden")) {
+        renderCommentsAlertsList(alertsData);
+      }
+    } catch (_) {}
+  }, 25000);
 
   // Kilépés (csak lokális asztali módban)
   if (els.btnShutdown) {

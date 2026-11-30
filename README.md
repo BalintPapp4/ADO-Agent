@@ -25,12 +25,13 @@ Minden találatot automatikusan pontoz, kategorizál és kiemeli az egyező kulc
 
 | Forrás | Terület | Mit figyel? |
 |---|---|---|
-| **Országgyűlés** (`parlament.hu`) | HU | Benyújtott törvényjavaslatok (`T/` irományok), bizottsági anyagok |
+| **Országgyűlés** (`parlament.hu`) | HU | Benyújtott törvényjavaslatok (`T/` irományok, `T-módosítók`), bizottsági anyagok |
 | **Kormány.hu** (`kormany.hu`) | HU | Társadalmi egyeztetésre bocsátott tervezetek, dokumentumtár, minisztériumi hírek |
-| **Netjogtár** (`net.jogtar.hu`) | HU | Jogszabályváltozások és főbb adótörvények (Áfa, SZJA, Robin Hood, TAO, Art.) |
-| **Nemzeti Jogszabálytár** (`njt.hu`) | HU | Hivatalos zöld jogszabálytár kulcstörvény-figyelő |
+| **Netjogtár** (`net.jogtar.hu`) | HU | Jogszabályváltozások és főbb adótörvények (Áfa, SZJA, Robin Hood, TAO, Art., Gjt., Htv., Vht.) |
+| **Új Jogtár** (`uj.jogtar.hu`) | HU | Gyors kereső és időgép: jövőbeli és korábbi (visszamenőleges) hatályos időállapotok |
+| **Nemzeti Jogszabálytár** (`njt.jog.gov.hu`) | HU | Hivatalos zöld jogszabálytár kulcstörvény-figyelő (`njt.hu` tartalékkal) |
 | **NAV** (`nav.gov.hu`) | HU | Hivatalos adóhatósági hírek, jogszabályváltozások, RSS |
-| **Magyar Közlöny** (`magyarkozlony.hu`) | HU | Friss közlöny számok és kihirdetett jogszabályok |
+| **Magyar Közlöny** (`magyarkozlony.hu`) | HU | Friss közlöny számok, kihirdetett jogszabályok és `T/` módosító tervezetek |
 | **EUR-Lex / DG TAXUD / EP** (`eur-lex.europa.eu`) | EU | EU-s COM törvényjavaslatok, irányelvek, magyar és angol RSS/keresések |
 | *Opcionális:* `adozona.hu`, `ado.hu` | HU | A „Források” menüben 1 kattintással bekapcsolhatóak, + saját RSS/web URL is felvehető |
 
@@ -78,5 +79,6 @@ A kész futtatható fájl a `release_artifacts/` mappába kerül.
 - **Újdonság- és változásfigyelés (SQLite):** megjegyzi a korábbi ellenőrzéseket, így jelzi, mi az **ÚJ** vagy **FRISSÜLT**.
 - **Fals-pozitív szűrés:** a magyar ragozott szavakra (`adózás`, `adótörvény`, `áfát`, `szja-ból`) illeszkedik, de kiszűri az olyan szavakat, mint az *eladó*, *kiadó*, *előadó*, *híradó*, valamint megkülönbözteti a *vissza nem térítendő támogatást* a *vissza nem térítendő ÁFA*-tól.
 - **Exportálás:** egy kattintással formázott **Excel (`.xlsx`)**, magyar Excel-kompatibilis **CSV (`UTF-8 BOM`)**, **HTML riport**, **Markdown** vagy **JSON**.
-- **Könyvjelzők és jegyzetek:** a fontos törvényjavaslatok megcsillagozhatók és megjegyzéssel láthatók el.
+- **Könyvjelzők, jegyzetek és megjegyzés-értesítő:** a fontos törvényjavaslatok megcsillagozhatók, a csapatmegjegyzések új elemeiről pedig a felső **Megjegyzések** menüpont piros jelvénnyel értesít.
+- **Időállapotok & T-módosítók:** jelzi a múltbeli (visszamenőleges) és jövőbeli hatálybalépési dátumokat (`uj.jogtar.hu`, `net.jogtar.hu`), valamint a `T/` és `T-módosító` parlamenti/közlönyös tervezeteket.
 - **Adatmentés helye:** Windows alatt `%LOCALAPPDATA%\ADO-Agent`, macOS alatt `~/Library/Application Support/ADO-Agent`.

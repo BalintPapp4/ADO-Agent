@@ -11,19 +11,20 @@ from ..fetcher import DATE_RE, FetchResult, extract_html_candidates
 from ..models import RawCandidate
 from .base import AdapterOutput, BaseSourceAdapter, parse_generic_response
 
-BILL_NUM_RE = re.compile(r"\b([THKJB]/\d{3,6}(?:/\d+)?)\b", re.IGNORECASE)
+BILL_NUM_RE = re.compile(r"\b([THKJB]/\d{2,6}(?:/\d+)?)\b", re.IGNORECASE)
 
 
 class ParlamentAdapter(BaseSourceAdapter):
-    """Parlament.hu törvényjavaslatok (T/), irományok és hírek feldolgozása."""
+    """Parlament.hu törvényjavaslatok (T/), T-módosítók és irományok feldolgozása."""
 
     def parse_response(self, res: FetchResult, out: AdapterOutput) -> list[RawCandidate]:
         cands = parse_generic_response(res, out)
         # Speciális parlament.hu táblázatos vagy iromány-kártyás finomítás
         soup = BeautifulSoup(res.text, "lxml")
         for tag_name in ("script", "style", "noscript", "svg", "nav", "header", "footer"):
-            for tag in soup.find_all(tag_name):
-                tag.decompose()
+            for tag in list(soup.find_all(tag_name)):
+                if tag.parent is not None:
+                    tag.decompose()
         extra: list[RawCandidate] = []
 
         for link in soup.find_all("a", href=True):
@@ -35,7 +36,7 @@ class ParlamentAdapter(BaseSourceAdapter):
                 continue
             is_iromany_link = any(
                 tok in href.lower()
-                for tok in ("iromany", "egyes-iromany", "p_ckl", "p_izon", "/documents/")
+                for tok in ("iromany", "egyes-iromany", "p_ckl", "p_izon", "/documents/", "torvenyjavaslat")
             )
             bill_match = BILL_NUM_RE.search(txt)
             if not (is_iromany_link or bill_match):
@@ -56,7 +57,12 @@ class ParlamentAdapter(BaseSourceAdapter):
 
             dm = DATE_RE.search(context)
             pub = normalize_whitespace(dm.group(1)) if dm else ""
-            status = "Törvényjavaslat" if doc_ref.startswith("T/") else ""
+            if doc_ref.startswith("T/") and doc_ref.count("/") >= 2:
+                status = "T-módosító javaslat (Országgyűlés)"
+            elif doc_ref.startswith("T/") or "módosító" in context.lower():
+                status = "Törvényjavaslat / T-módosító"
+            else:
+                status = ""
 
             from urllib.parse import urljoin
 

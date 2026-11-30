@@ -38,6 +38,9 @@
         <button id="btn-sources" class="btn btn-secondary" type="button">
           🌐 Források
         </button>
+        <button id="btn-comments-alert" class="btn btn-secondary btn-comments-alert" type="button" title="Új megjegyzések és csapatértesítések">
+          💬 Megjegyzések <span id="comments-alert-badge" class="alert-badge hidden">0</span>
+        </button>
         <button id="btn-settings" class="btn btn-secondary" type="button">
           ⚙ Kulcsszavak &amp; Ütemezés
         </button>
@@ -95,7 +98,10 @@
     <section class="panel sources-strip">
       <div class="panel-header">
         <h2>Figyelt források állapota</h2>
-        <span class="muted small">Adatkönyvtár: <code>{{ data_dir }}</code></span>
+        <div class="panel-header-meta">
+          <a href="https://uj.jogtar.hu/" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" title="Új Jogtár megnyitása (gyors keresés, jövőbeli és korábbi időállapotok)">🕒 Új Jogtár (időgép)</a>
+          <span class="muted small">Adatkönyvtár: <code>{{ data_dir }}</code></span>
+        </div>
       </div>
       <div id="source-status-pills" class="source-pills"></div>
     </section>
@@ -104,7 +110,7 @@
     <section class="panel filters-panel">
       <div class="filters-row">
         <div class="search-box">
-          <input id="filter-search" type="search" placeholder="Keresés címben, törvényszámban (pl. T/123, COM), kulcsszóban vagy megjegyzésben...">
+          <input id="filter-search" type="search" placeholder="Keresés (pl. Art, Gjt, Htv, Vht, 1991. évi, gépjárműadó, T/, T-módosító, COM)...">
         </div>
 
         <select id="filter-jurisdiction" aria-label="Joghatóság">
@@ -135,7 +141,7 @@
           <input type="checkbox" id="filter-only-effective"> Csak hatálybalépő változások (<span id="eff-count-badge">0</span>)
         </label>
         <label class="toggle-chip">
-          <input type="checkbox" id="filter-only-bills"> Csak törvényjavaslatok / tervezetek
+          <input type="checkbox" id="filter-only-bills"> Csak törvényjavaslatok / T-módosítók
         </label>
         <label class="toggle-chip">
           <input type="checkbox" id="filter-only-bookmarked"> Csak kiemeltek (★)
@@ -259,6 +265,27 @@
           </label>
           <button class="btn btn-primary" type="submit">Létrehozás</button>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Megjegyzések & Értesítések modal -->
+  <div id="modal-comments" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>💬 Megjegyzések &amp; Értesítések</h3>
+        <button class="modal-close" data-close="modal-comments" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="comments-alert-toolbar">
+          <label class="toggle-chip">
+            <input type="checkbox" id="chk-unread-comments-only"> Csak új / olvasatlan megjegyzések
+          </label>
+          <button id="btn-mark-comments-read" class="btn btn-secondary btn-sm" type="button">
+            ✓ Mind olvasottnak jelölése
+          </button>
+        </div>
+        <div id="comments-alerts-list" class="comments-alerts-list"></div>
       </div>
     </div>
   </div>

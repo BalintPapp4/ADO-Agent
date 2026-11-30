@@ -918,3 +918,120 @@ mark {
     grid-template-columns: 1fr;
   }
 }
+
+/* Fejléc meta & Új Jogtár / Időgép jelölők */
+.panel-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.timeline-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.badge-past {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.badge-future {
+  background: #ecfeff;
+  color: #0e7490;
+  border: 1px solid #a5f3fc;
+}
+
+/* Megjegyzés-értesítő gomb és modal */
+.btn-comments-alert {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-comments-alert.has-alerts {
+  background: #7c2d12;
+  border-color: #f97316;
+  color: #fff7ed;
+}
+
+.alert-badge {
+  background: #ef4444;
+  color: #fff;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.comments-alert-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.comments-alerts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comment-alert-row {
+  text-align: left;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--surface-alt);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.comment-alert-row:hover {
+  border-color: #94a3b8;
+  background: #f1f5f9;
+}
+
+.comment-alert-row.is-unread {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  border-left: 4px solid #d97706;
+}
+
+.comment-alert-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  margin-bottom: 4px;
+}
+
+.comment-alert-body {
+  font-size: 0.88rem;
+  color: var(--text);
+  margin-bottom: 4px;
+  white-space: pre-wrap;
+}
+
+.comment-alert-item {
+  font-size: 0.78rem;
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.item-card.flash-focus {
+  outline: 3px solid #f59e0b;
+  box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.18);
+}

@@ -15,8 +15,11 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .classifier import (
+    SENTENCE_SPLIT_RE,
     TaxClassifier,
     compute_effective_status,
+    extract_timeline_states,
+    match_hungarian_search,
     normalize_whitespace,
     strip_accents,
     strip_nav_boilerplate,
@@ -33,21 +36,12 @@ def _hu_compact(text: str) -> str:
 
 
 def _hu_contains(haystack: str | None, needle: str | None) -> int:
-    """Ékezet-, kis/nagybetű- és kötőjel-toleráns magyar keresés SQLite lekérdezésekhez."""
+    """Ékezet-, kis/nagybetű-, kötőjel-, pont/szóköz- és jogszabály-rövidítés-toleráns magyar keresés."""
     if not needle:
         return 1
     if not haystack:
         return 0
-    h_fold = _hu_fold(haystack)
-    h_compact = _hu_compact(haystack)
-    tokens = [t for t in _hu_fold(needle).split() if t]
-    if not tokens:
-        return 1
-    for tok in tokens:
-        tok_compact = _hu_compact(tok)
-        if tok not in h_fold and (not tok_compact or tok_compact not in h_compact):
-            return 0
-    return 1
+    return 1 if match_hungarian_search(haystack, needle) else 0
 
 
 def _compute_summary_diff(old_summary: str, new_summary: str, max_items: int = 3) -> list[str]:
@@ -58,11 +52,7 @@ def _compute_summary_diff(old_summary: str, new_summary: str, max_items: int = 3
         return []
 
     def split_clauses(txt: str) -> list[str]:
-        parts = re.split(
-            r"[\n|•;]+|(?<![0-9])(?<!\bévi)(?<!\btv)(?<!\bsz)(?<!\bkorm)(?<!\brend)\.\s+",
-            txt,
-            flags=re.IGNORECASE,
-        )
+        parts = SENTENCE_SPLIT_RE.split(txt)
         return [normalize_whitespace(p).strip(" -–:|•") for p in parts if len(normalize_whitespace(p)) >= 12]
 
     old_set = {c.lower() for c in split_clauses(old_clean)}
@@ -221,6 +211,16 @@ class Database:
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_comments_item ON item_comments(item_key, id ASC);
+
+                CREATE TABLE IF NOT EXISTS user_comment_reads (
+                    viewer_key TEXT NOT NULL,
+                    comment_id INTEGER NOT NULL,
+                    read_at TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (viewer_key, comment_id),
+                    FOREIGN KEY (comment_id) REFERENCES item_comments(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_ucr_viewer ON user_comment_reads(viewer_key);
                 """
             )
             # Biztonságos additív sémamigráció meglévő adatbázisokhoz (adatvesztés nélkül)
@@ -629,6 +629,10 @@ class Database:
 
     # ---------------- Megjegyzések ----------------
 
+    @staticmethod
+    def _viewer_key(user_id: int | None) -> str:
+        return str(user_id) if user_id is not None else "local"
+
     def add_comment(
         self,
         item_key: str,
@@ -651,7 +655,15 @@ class Database:
                 """,
                 (item_key, user_id, author_name.strip() or "Felhasználó", text, now),
             )
-            row = conn.execute("SELECT * FROM item_comments WHERE id = ?", (cur.lastrowid,)).fetchone()
+            cid = int(cur.lastrowid)
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO user_comment_reads (viewer_key, comment_id, read_at)
+                VALUES (?, ?, ?)
+                """,
+                (self._viewer_key(user_id), cid, now),
+            )
+            row = conn.execute("SELECT * FROM item_comments WHERE id = ?", (cid,)).fetchone()
             return {
                 "id": int(row["id"]),
                 "item_key": row["item_key"],
@@ -660,6 +672,110 @@ class Database:
                 "body": row["body"],
                 "created_at": row["created_at"],
             }
+
+    def get_comment_alerts(
+        self,
+        viewer_user_id: int | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Visszaadja a legfrissebb megjegyzéseket és az olvasatlan értesítések számát."""
+        vkey = self._viewer_key(viewer_user_id)
+        with self._lock, self._connect() as conn:
+            if viewer_user_id is not None:
+                unread_sql = """
+                    SELECT COUNT(*) AS cnt
+                    FROM item_comments ic
+                    LEFT JOIN user_comment_reads ucr
+                      ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
+                    WHERE ucr.comment_id IS NULL
+                      AND (ic.user_id IS NULL OR ic.user_id != ?)
+                """
+                unread_count = int(conn.execute(unread_sql, (vkey, viewer_user_id)).fetchone()["cnt"])
+                rows = conn.execute(
+                    """
+                    SELECT ic.id, ic.item_key, ic.user_id, ic.author_name, ic.body, ic.created_at,
+                           it.title AS item_title, it.url AS item_url,
+                           it.document_ref AS item_document_ref, it.source_name AS item_source_name,
+                           CASE WHEN ucr.comment_id IS NULL AND (ic.user_id IS NULL OR ic.user_id != ?)
+                                THEN 1 ELSE 0 END AS is_unread
+                    FROM item_comments ic
+                    JOIN items it ON it.item_key = ic.item_key
+                    LEFT JOIN user_comment_reads ucr
+                      ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
+                    ORDER BY is_unread DESC, ic.id DESC
+                    LIMIT ?
+                    """,
+                    (viewer_user_id, vkey, limit),
+                ).fetchall()
+            else:
+                unread_sql = """
+                    SELECT COUNT(*) AS cnt
+                    FROM item_comments ic
+                    LEFT JOIN user_comment_reads ucr
+                      ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
+                    WHERE ucr.comment_id IS NULL
+                """
+                unread_count = int(conn.execute(unread_sql, (vkey,)).fetchone()["cnt"])
+                rows = conn.execute(
+                    """
+                    SELECT ic.id, ic.item_key, ic.user_id, ic.author_name, ic.body, ic.created_at,
+                           it.title AS item_title, it.url AS item_url,
+                           it.document_ref AS item_document_ref, it.source_name AS item_source_name,
+                           CASE WHEN ucr.comment_id IS NULL THEN 1 ELSE 0 END AS is_unread
+                    FROM item_comments ic
+                    JOIN items it ON it.item_key = ic.item_key
+                    LEFT JOIN user_comment_reads ucr
+                      ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
+                    ORDER BY is_unread DESC, ic.id DESC
+                    LIMIT ?
+                    """,
+                    (vkey, limit),
+                ).fetchall()
+
+        comments = [
+            {
+                "id": int(r["id"]),
+                "item_key": r["item_key"],
+                "user_id": r["user_id"],
+                "author_name": r["author_name"],
+                "body": r["body"],
+                "created_at": r["created_at"],
+                "item_title": r["item_title"],
+                "item_url": r["item_url"],
+                "item_document_ref": r["item_document_ref"],
+                "item_source_name": r["item_source_name"],
+                "is_unread": bool(r["is_unread"]),
+            }
+            for r in rows
+        ]
+        return {"unread_count": unread_count, "comments": comments}
+
+    def mark_comments_read(
+        self,
+        viewer_user_id: int | None = None,
+        comment_id: int | None = None,
+    ) -> int:
+        """Egy vagy az összes megjegyzés olvasottnak jelölése az aktuális felhasználónál."""
+        vkey = self._viewer_key(viewer_user_id)
+        now = utc_now_iso()
+        with self._lock, self._connect() as conn:
+            if comment_id is not None:
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO user_comment_reads (viewer_key, comment_id, read_at)
+                    SELECT ?, id, ? FROM item_comments WHERE id = ?
+                    """,
+                    (vkey, now, int(comment_id)),
+                )
+                return cur.rowcount
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO user_comment_reads (viewer_key, comment_id, read_at)
+                SELECT ?, id, ? FROM item_comments
+                """,
+                (vkey, now),
+            )
+            return cur.rowcount
 
     def delete_comment(
         self,
@@ -764,8 +880,7 @@ class Database:
             clauses.append(
                 "(HU_CONTAINS(items.title || ' ' || items.summary || ' ' || items.document_ref "
                 "|| ' ' || items.source_name || ' ' || items.matched_keywords_json "
-                "|| ' ' || items.category_names_json || ' ' || items.change_summary_json "
-                "|| ' ' || items.notes, ?) "
+                "|| ' ' || items.change_summary_json || ' ' || items.notes, ?) "
                 "OR EXISTS (SELECT 1 FROM item_comments ic WHERE ic.item_key = items.item_key AND HU_CONTAINS(ic.body, ?)))"
             )
             params.extend([q, q])
@@ -822,6 +937,11 @@ class Database:
         if eff_date and not eff_status:
             eff_status = compute_effective_status(eff_date)
         raw_changes = row["change_summary_json"] if "change_summary_json" in row.keys() else "[]"
+        clean_changes = [
+            strip_nav_boilerplate(c)
+            for c in json.loads(raw_changes or "[]")
+            if strip_nav_boilerplate(c) and not re.match(r"^\d{1,2}\.\)\s", strip_nav_boilerplate(c))
+        ]
 
         return LegislativeItem(
             item_key=row["item_key"],
@@ -836,7 +956,7 @@ class Database:
             status_label=row["status_label"],
             effective_date=eff_date,
             effective_status=eff_status,
-            change_summary=json.loads(raw_changes or "[]"),
+            change_summary=clean_changes,
             relevance_score=int(row["relevance_score"]),
             is_bill=bool(row["is_bill"]),
             categories=json.loads(row["categories_json"] or "[]"),
@@ -961,7 +1081,8 @@ class Database:
                 SELECT item_key, title, url, source_id, source_name, jurisdiction,
                        summary, document_ref, relevance_score, is_bill,
                        effective_date, effective_status, change_summary_json,
-                       categories_json, category_names_json, matched_keywords_json
+                       categories_json, category_names_json, matched_keywords_json,
+                       raw_metadata_json
                 FROM items
                 """
             ).fetchall()
@@ -1005,16 +1126,36 @@ class Database:
                 old_eff_status = row["effective_status"] or ""
                 new_eff_status = res.effective_status or compute_effective_status(new_eff_date)
                 old_changes = json.loads(row["change_summary_json"] or "[]")
+                preserved_markers = [
+                    strip_nav_boilerplate(c)
+                    for c in old_changes
+                    if (
+                        c.startswith("Új / módosult szövegrész:")
+                        or c.startswith("Hatályba lépett")
+                    )
+                    and strip_nav_boilerplate(c)
+                ]
                 merged_changes: list[str] = []
-                for c in (old_changes + res.change_summary):
-                    if c and c not in merged_changes:
-                        merged_changes.append(c)
+                for c in (preserved_markers + res.change_summary):
+                    cleaned_c = strip_nav_boilerplate(c)
+                    if cleaned_c and cleaned_c not in merged_changes:
+                        merged_changes.append(cleaned_c)
                 merged_changes = merged_changes[:6]
 
                 if "egyeni" in new_cats:
                     custom_matched += 1
 
                 new_source_name = src_names.get(row["source_id"], row["source_name"]) or row["source_name"]
+
+                old_meta_raw = row["raw_metadata_json"] or "{}"
+                try:
+                    old_meta = json.loads(old_meta_raw)
+                except Exception:
+                    old_meta = {}
+                new_meta = dict(old_meta)
+                timeline = extract_timeline_states(row["title"], clean_summary)
+                if timeline["past"] or timeline["future"]:
+                    new_meta["timeline"] = timeline
 
                 if (
                     new_cats != old_cats
@@ -1028,6 +1169,7 @@ class Database:
                     or new_eff_date != old_eff_date
                     or new_eff_status != old_eff_status
                     or merged_changes != old_changes
+                    or new_meta != old_meta
                 ):
                     conn.execute(
                         """
@@ -1042,7 +1184,8 @@ class Database:
                             matched_keywords_json = ?,
                             relevance_score = ?,
                             is_bill = ?,
-                            document_ref = ?
+                            document_ref = ?,
+                            raw_metadata_json = ?
                         WHERE item_key = ?
                         """,
                         (
@@ -1057,6 +1200,7 @@ class Database:
                             new_score,
                             new_bill,
                             new_doc_ref,
+                            json.dumps(new_meta, ensure_ascii=False),
                             row["item_key"],
                         ),
                     )
@@ -1069,6 +1213,7 @@ class Database:
         }
 
     def get_stats(self, user_id: int | None = None) -> dict[str, Any]:
+        vkey = self._viewer_key(user_id)
         with self._lock, self._connect() as conn:
             if user_id is not None:
                 rows = conn.execute(
@@ -1084,6 +1229,19 @@ class Database:
                     """,
                     (user_id,),
                 ).fetchall()
+                unread_comments_count = int(
+                    conn.execute(
+                        """
+                        SELECT COUNT(*) AS cnt
+                        FROM item_comments ic
+                        LEFT JOIN user_comment_reads ucr
+                          ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
+                        WHERE ucr.comment_id IS NULL
+                          AND (ic.user_id IS NULL OR ic.user_id != ?)
+                        """,
+                        (vkey, user_id),
+                    ).fetchone()["cnt"]
+                )
             else:
                 rows = conn.execute(
                     """
@@ -1093,6 +1251,18 @@ class Database:
                     FROM items
                     """
                 ).fetchall()
+                unread_comments_count = int(
+                    conn.execute(
+                        """
+                        SELECT COUNT(*) AS cnt
+                        FROM item_comments ic
+                        LEFT JOIN user_comment_reads ucr
+                          ON ucr.comment_id = ic.id AND ucr.viewer_key = ?
+                        WHERE ucr.comment_id IS NULL
+                        """,
+                        (vkey,),
+                    ).fetchone()["cnt"]
+                )
 
         total = len(rows)
         new_count = sum(1 for r in rows if r["is_new"] and not r["eff_read"])
@@ -1128,6 +1298,7 @@ class Database:
             "upcoming_changes_count": upcoming_changes_count,
             "in_force_changes_count": in_force_changes_count,
             "effective_changes_count": upcoming_changes_count + in_force_changes_count,
+            "unread_comments_count": unread_comments_count,
             "by_jurisdiction": by_jurisdiction,
             "by_category": by_category,
             "by_source": by_source,
