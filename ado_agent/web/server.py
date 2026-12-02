@@ -30,7 +30,7 @@ from ..exporter import (
     export_items_xlsx,
 )
 from ..models import VALID_MODULES, SourceConfig, normalize_module, normalize_modules
-from ..notifier import notify_comment, send_test_notification
+from ..notifier import notify_comment, notify_digest_now, send_test_notification
 from ..scanner import TaxScanner
 from ..storage import Database
 
@@ -996,6 +996,27 @@ def create_app(
         requester = (user["display_name"] or user["username"]) if user else "Helyi Admin"
         res = send_test_notification(config, requester_name=requester)
         status = 200 if res["sent"] else 400
+        return jsonify(res), status
+
+    @app.post("/api/notifications/digest-now")
+    def api_digest_now() -> tuple[Response, int]:
+        user = get_current_user()
+        if auth_enabled and (not user or not user["is_admin"]):
+            return jsonify({"error": "Admin jogosultság szükséges az összefoglaló küldéséhez."}), 403
+        body = request.get_json(silent=True) or {}
+        try:
+            days = max(1, int(body.get("days", 90) or 90))
+        except (TypeError, ValueError):
+            days = 90
+        items = db.query_items(
+            module="",
+            days=days,
+            sort_by="relevance",
+            limit=12,
+        )
+        requester = (user["display_name"] or user["username"]) if user else "Helyi Admin"
+        res = notify_digest_now(config, items, requester_name=requester)
+        status = 200 if res.get("sent") else 400
         return jsonify(res), status
 
     @app.get("/api/export/<fmt>")

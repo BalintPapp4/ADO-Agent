@@ -91,6 +91,7 @@
     inpSmtpFrom: document.getElementById("inp-smtp-from"),
     inpNotifyEmails: document.getElementById("inp-notify-emails"),
     btnTestNotification: document.getElementById("btn-test-notification"),
+    btnDigestNow: document.getElementById("btn-digest-now"),
     btnSaveSettings: document.getElementById("btn-save-settings"),
     modalUsers: document.getElementById("modal-users"),
     usersManagerList: document.getElementById("users-manager-list"),
@@ -1095,6 +1096,29 @@
       }
       const data = await res.json();
       showToast(data.message || data.error || "Teszt értesítés elküldve.");
+      await fetchState();
+    });
+  }
+
+  if (els.btnDigestNow) {
+    els.btnDigestNow.addEventListener("click", async () => {
+      commitPendingKeywordInput();
+      await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(collectSettingsPayload(false)),
+      });
+      const res = await fetch("/api/notifications/digest-now", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ days: 90 }),
+      });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      const data = await res.json();
+      showToast(data.message || data.error || "Összefoglaló elküldve.");
       await fetchState();
     });
   }
