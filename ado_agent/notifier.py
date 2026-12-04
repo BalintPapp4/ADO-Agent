@@ -223,27 +223,15 @@ def select_alert_items(
     return alerts
 
 
-def notify_scan_digest(
-    config: AppConfig,
-    items: list[LegislativeItem],
-    transport: httpx.BaseTransport | None = None,
-    smtp_factory: Callable[..., Any] | None = None,
-) -> dict[str, Any]:
-    """Ellenőrzés utáni magyar nyelvű összefoglaló értesítés küldése, ha engedélyezve van."""
-    eff = config.get_effective_notification_settings()
-    if not eff["notify_enabled"] or not eff["notify_on_scan"]:
-        return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
-    if not eff["webhook_url"] and not (eff["smtp_host"] and eff["notify_emails"]):
-        return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
 
-    alerts = select_alert_items(items, min_relevance=eff["notify_min_relevance"])
-    if not alerts:
-        return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
-
+def _render_digest_body(
+    alerts: list[LegislativeItem],
+    subject: str,
+) -> tuple[list[str], str, list[tuple[str, str]], list[dict[str, Any]]]:
+    """Közös szöveg/HTML/tény/pontszám-blokk építése az összefoglalóhoz (scan digest és kézi küldés)."""
     bills_count = sum(1 for x in alerts if x.is_bill and x.is_new)
     new_cnt = sum(1 for x in alerts if x.is_new)
     upd_cnt = sum(1 for x in alerts if x.is_updated)
-    subject = f"ADÓ & Kontrolling Agent — {len(alerts)} kiemelt változás ({new_cnt} új, {upd_cnt} frissült)"
 
     text_lines: list[str] = [
         f"Összesen {len(alerts)} értesítésköteles tétel (ebből {bills_count} új T/ javaslat):"
@@ -293,6 +281,29 @@ def notify_scan_digest(
         ("Új T/ javaslatok", str(bills_count)),
         ("Új / frissült", f"{new_cnt} / {upd_cnt}"),
     ]
+    return text_lines, html_body, facts, extra_items
+
+def notify_scan_digest(
+    config: AppConfig,
+    items: list[LegislativeItem],
+    transport: httpx.BaseTransport | None = None,
+    smtp_factory: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Ellenőrzés utáni magyar nyelvű összefoglaló értesítés küldése, ha engedélyezve van."""
+    eff = config.get_effective_notification_settings()
+    if not eff["notify_enabled"] or not eff["notify_on_scan"]:
+        return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
+    if not eff["webhook_url"] and not (eff["smtp_host"] and eff["notify_emails"]):
+        return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
+
+    alerts = select_alert_items(items, min_relevance=eff["notify_min_relevance"])
+    if not alerts:
+        return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
+
+    new_cnt = sum(1 for x in alerts if x.is_new)
+    upd_cnt = sum(1 for x in alerts if x.is_updated)
+    subject = f"ADÓ & Kontrolling Agent — {len(alerts)} kiemelt változás ({new_cnt} új, {upd_cnt} frissült)"
+    text_lines, html_body, facts, extra_items = _render_digest_body(alerts, subject)
 
     res = _dispatch_channels(
         eff=eff,
@@ -305,6 +316,76 @@ def notify_scan_digest(
         smtp_factory=smtp_factory,
     )
     res["matched_count"] = len(alerts)
+    return res
+
+def notify_digest_now(
+    config: AppConfig,
+    items: list[LegislativeItem],
+    transport: httpx.BaseTransport | None = None,
+    smtp_factory: Callable[..., Any] | None = None,
+    requester_name: str = "",
+) -> dict[str, Any]:
+    """Kézi összefoglaló küldése az éles digest formátumában (admin gomb a Beállításokból).
+
+    Szándékosan NEM függ a notify_enabled / notify_on_scan kapcsolótól (explicit admin akció,
+    mint a teszt értesítés), de legalább egy csatorna beállítva kell legyen
+    (webhook URL vagy SMTP szerver + címzettek). A kapott tételeket relevancia szerint
+    sorba rendezi és legfeljebb 12-et küld. Nem érinti az is_new / is_updated jelzéseket.
+    """
+    eff = config.get_effective_notification_settings()
+    has_webhook = bool(eff["webhook_url"])
+    has_smtp = bool(eff["smtp_host"] and eff["notify_emails"])
+    if not has_webhook and not has_smtp:
+        return {
+            "sent": False,
+            "channels": [],
+            "errors": ["Nincs beállított értesítési csatorna (Webhook URL vagy SMTP)."],
+            "matched_count": 0,
+            "message": "Nincs beállított értesítési csatorna (Webhook URL vagy SMTP).",
+        }
+
+    chosen = sorted(
+        items,
+        key=lambda x: (
+            1 if (x.is_bill and x.is_new) else 0,
+            1 if x.is_new else 0,
+            int(x.relevance_score or 0),
+        ),
+        reverse=True,
+    )[:12]
+    if not chosen:
+        return {
+            "sent": False,
+            "channels": [],
+            "errors": ["Nincs tétel a kiválasztott időszakban."],
+            "matched_count": 0,
+            "message": "Nincs tétel a kiválasztott időszakban.",
+        }
+
+    who = (requester_name or "Admin").strip() or "Admin"
+    new_cnt = sum(1 for x in chosen if x.is_new)
+    upd_cnt = sum(1 for x in chosen if x.is_updated)
+    subject = f"ADÓ & Kontrolling Agent — {len(chosen)} kiemelt tétel (kézi összefoglaló, {who})"
+    text_lines, html_body, facts, extra_items = _render_digest_body(chosen, subject)
+    facts = [*facts, ("Küldő", who)]
+
+    res = _dispatch_channels(
+        eff=eff,
+        subject=subject,
+        text_lines=text_lines,
+        html_body=html_body,
+        facts=facts,
+        extra_items=extra_items,
+        transport=transport,
+        smtp_factory=smtp_factory,
+    )
+    res["matched_count"] = len(chosen)
+    if res["sent"] and not res["errors"]:
+        res["message"] = f"Kézi összefoglaló elküldve ({len(chosen)} tétel, {', '.join(res['channels'])})."
+    elif res["sent"]:
+        res["message"] = f"Részleges siker ({', '.join(res['channels'])}), hiba: {'; '.join(res['errors'])}"
+    else:
+        res["message"] = "; ".join(res["errors"]) or "Az összefoglaló küldése sikertelen."
     return res
 
 

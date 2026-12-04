@@ -63,6 +63,7 @@ Minden találatot automatikusan pontoz, modulonként kategorizál és kiemeli az
   - `ADO_NOTIFICATIONS_ENABLED=1`
   - `ADO_WEBHOOK_URL` (MS Teams / Slack / JSON webhook)
   - `ADO_SMTP_HOST`, `ADO_SMTP_PORT` (`587`), `ADO_SMTP_USER`, `ADO_SMTP_PASS`, `ADO_SMTP_FROM`, `ADO_NOTIFY_EMAILS`
+  - Az automatikus küldés csak akkor indul, ha ellenőrzés talál új T/ javaslatot vagy a `notify_min_relevance` (alapból `12`) feletti új/frissült tételt. Az admin Beállítások ablakában: a **📨 Teszt értesítés küldése** elmenti a beállításokat és teszt üzenetet küld; a **📬 Összefoglaló küldése most** az éles összefoglalót küldi egy kattintással a legrelevánsabb friss tételekből (utolsó 90 nap, max. 12 tétel).
 
 ---
 

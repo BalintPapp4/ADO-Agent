@@ -11,7 +11,7 @@ import httpx
 from ado_agent.classifier import TaxClassifier, classify_multi_module
 from ado_agent.config import AppConfig, get_default_sources
 from ado_agent.models import RawCandidate, SourceConfig
-from ado_agent.notifier import notify_comment, notify_scan_digest, send_test_notification
+from ado_agent.notifier import notify_comment, notify_digest_now, notify_scan_digest, send_test_notification
 from ado_agent.storage import Database
 from ado_agent.web.server import LoginRateLimiter, create_app
 
@@ -338,3 +338,87 @@ def test_api_state_timeframe_days_and_kontrolling_export(tmp_path: Path):
     admin_client.put("/api/settings", json={"module": "kontrolling", "custom_keywords": ["fedezeti számítás"]})
     assert cfg.controlling_custom_keywords == ["fedezeti számítás"]
     assert cfg.custom_keywords == []
+
+
+def test_digest_now_endpoint_rbac_and_real_format(tmp_path: Path, monkeypatch):
+    app, cfg, db = _make_auth_app(tmp_path)
+    admin_client = app.test_client()
+    user_client = app.test_client()
+
+    admin_client.post("/api/auth/login", json={"username": "admin", "password": "adminpass"})
+    user_client.post("/api/auth/login", json={"username": "ados", "password": "adopass1"})
+
+    # Nem admin -> 403
+    assert user_client.post("/api/notifications/digest-now", json={"days": 30}).status_code == 403
+
+    # Nincs csatorna beállítva -> 400, sem webhook, sem SMTP hívás nem történik
+    r_no_channel = admin_client.post("/api/notifications/digest-now", json={"days": 30})
+    assert r_no_channel.status_code == 400
+    assert "értesítési csatorna" in r_no_channel.get_json()["message"]
+
+    # Friss tétel tárolása mindkét modulra szűrt forrásból
+    mnb_src = next(s for s in cfg.sources if s.id == "mnb_hu")
+    ado_clf = TaxClassifier(module="ado")
+    ctrl_clf = TaxClassifier(module="kontrolling")
+    sample = classify_multi_module(
+        RawCandidate(
+            title="MNB alapkamat friss döntés 2026",
+            url="https://www.mnb.hu/sajtoszoba/77",
+            summary="Jegybanki alapkamat és infláció.",
+            published_at=date.today().isoformat(),
+        ),
+        mnb_src,
+        ado_clf,
+        ctrl_clf,
+    )
+    assert sample is not None
+    db.upsert_items([sample])
+
+    # A végpont átadja a tételeket a notifiernek (monkeypatchelt), 200 + sent
+    captured: dict = {}
+
+    def fake_notify_digest_now(config, items, requester_name="", **kwargs):
+        captured["items"] = list(items)
+        captured["requester"] = requester_name
+        return {
+            "sent": True,
+            "channels": ["smtp"],
+            "errors": [],
+            "matched_count": len(items),
+            "message": f"Kézi összefoglaló elküldve ({len(items)} tétel, smtp).",
+        }
+
+    monkeypatch.setattr("ado_agent.web.server.notify_digest_now", fake_notify_digest_now)
+    r_ok = admin_client.post("/api/notifications/digest-now", json={"days": 90})
+    assert r_ok.status_code == 200
+    assert r_ok.get_json()["sent"] is True
+    assert captured["items"], "A végpontnak át kell adnia a tárolt tételeket"
+    assert any("MNB alapkamat" in it.title for it in captured["items"])
+    assert captured["requester"] == "Admin"
+
+    # Éles formátum: a notify_digest_now notify_enabled nélkül is küld, ha van csatorna (mockolt webhook)
+    monkeypatch.setattr("ado_agent.web.server.notify_digest_now", notify_digest_now)
+    webhook_payloads: list[dict] = []
+
+    def webhook_handler(request: httpx.Request) -> httpx.Response:
+        webhook_payloads.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, text="ok")
+
+    assert cfg.notify_enabled is False  # kézi küldés explicit admin akció, nem kell a master kapcsoló
+    cfg.notify_webhook_url = "https://hooks.slack.com/services/T000/B000/XXXX"
+    res = notify_digest_now(
+        cfg,
+        captured["items"],
+        transport=httpx.MockTransport(webhook_handler),
+        requester_name="Admin",
+    )
+    assert res["sent"] is True
+    assert res["matched_count"] == len(captured["items"])
+    assert webhook_payloads
+    assert "kézi összefoglaló" in webhook_payloads[0].get("text", "")
+    assert "MNB alapkamat" in webhook_payloads[0].get("text", "")
+
+    # Üres tétellistával nem küld, de kezelhető üzenetet ad
+    res_empty = notify_digest_now(cfg, [], transport=httpx.MockTransport(webhook_handler))
+    assert res_empty["sent"] is False
+    assert res_empty["matched_count"] == 0
