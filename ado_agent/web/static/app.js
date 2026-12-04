@@ -1181,10 +1181,16 @@
       const row = document.createElement("div");
       row.className = "src-mgr-row";
       row.innerHTML = `
-        <div>
-          <strong>${escapeHtml(u.display_name)}</strong>
-          <span class="muted small">(@${escapeHtml(u.username)})</span>
-          ${u.is_admin ? `<span class="badge badge-eu">Admin</span>` : ""}
+        <div class="user-row-main">
+          <div>
+            <strong>${escapeHtml(u.display_name)}</strong>
+            <span class="muted small">(@${escapeHtml(u.username)})</span>
+            ${u.is_admin ? `<span class="badge badge-eu">Admin</span>` : ""}
+            ${u.email ? `<span class="badge badge-mail" title="Értesítési e-mail">✉ ${escapeHtml(u.email)}</span>` : ""}
+          </div>
+          <div class="user-mail-edit">
+            <input type="email" class="user-email-inp" placeholder="E-mail cím az értesítésekhez" value="${escapeHtml(u.email || "")}">
+          </div>
         </div>
         <div class="item-actions">
           <label class="toggle-chip">
@@ -1193,9 +1199,26 @@
           <label class="toggle-chip">
             <input type="checkbox" class="user-mod-cb" data-mod="kontrolling" ${mods.has("kontrolling") ? "checked" : ""}> Kontrolling
           </label>
+          <button type="button" class="btn btn-ghost btn-sm btn-save-email">Mentés</button>
           <button type="button" class="btn btn-ghost btn-sm btn-del-user">Törlés</button>
         </div>
       `;
+
+      row.querySelector(".btn-save-email").addEventListener("click", async () => {
+        const emailVal = row.querySelector(".user-email-inp").value.trim();
+        const patchRes = await fetch(`/api/users/${u.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: emailVal }),
+        });
+        if (patchRes.ok) {
+          showToast(emailVal ? `E-mail mentve (@${u.username}): ${emailVal}` : `E-mail törölve (@${u.username}).`);
+          renderUsersModal();
+        } else {
+          const err = await patchRes.json();
+          showToast(err.error || "Érvénytelen e-mail cím.");
+        }
+      });
       row.querySelectorAll(".user-mod-cb").forEach((cb) => {
         cb.addEventListener("change", async () => {
           const selected = Array.from(row.querySelectorAll(".user-mod-cb"))
@@ -1256,6 +1279,7 @@
         username: document.getElementById("new-user-username").value.trim(),
         display_name: document.getElementById("new-user-display").value.trim(),
         password: document.getElementById("new-user-password").value,
+        email: (document.getElementById("new-user-email")?.value || "").trim(),
         is_admin: document.getElementById("new-user-admin").checked,
         allowed_modules: mods,
       };

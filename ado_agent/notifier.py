@@ -1,9 +1,15 @@
-"""Értesítési motor (MS Teams / Slack / JSON Webhook és opcionális SMTP e-mail összefoglaló)."""
+"""Értesítési motor (MS Teams / Slack / JSON Webhook és opcionális SMTP e-mail összefoglaló).
+
+Az e-mail kiküldés modul-tudatos: minden felhasználó (és globális címzett) csak azokról
+a modulokról kap értesítést, amelyekre jogosultsággal rendelkezik (Adó / Kontrolling).
+A HTML levél a webes felület színvilágát használja (Adó = zöld, Kontrolling = kék/indigo).
+"""
 
 from __future__ import annotations
 
 import html
 import smtplib
+from datetime import date, datetime
 from email.message import EmailMessage
 from typing import Any, Callable
 
@@ -12,15 +18,113 @@ import httpx
 from .config import AppConfig
 from .models import LegislativeItem
 
+ALL_MODULES: tuple[str, ...] = ("ado", "kontrolling")
+
+# A webes felület (style.css) márkaszínei modulonként
+MODULE_THEMES: dict[str, dict[str, str]] = {
+    "ado": {
+        "label": "Adó",
+        "primary": "#15803d",
+        "accent": "#16a34a",
+        "soft": "#ecfdf5",
+        "border": "#bbf7d0",
+        "on_dark": "#86efac",
+    },
+    "kontrolling": {
+        "label": "Kontrolling",
+        "primary": "#2563eb",
+        "accent": "#4f46e5",
+        "soft": "#eef2ff",
+        "border": "#c7d2fe",
+        "on_dark": "#a5b4fc",
+    },
+}
+
+INK = "#0f172a"
+MUTED = "#64748b"
+LINE = "#e2e8f0"
+BG = "#f1f5f9"
+
+FONT_STACK = (
+    "'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif"
+)
+
+
+# ---------------------------------------------------------------------------
+# Segédek
+# ---------------------------------------------------------------------------
+
+
+def _theme_keys(modules: list[str] | None) -> list[str]:
+    mods = [m for m in (modules or []) if m in MODULE_THEMES]
+    return mods or ["ado"]
+
+
+def _theme_for(modules: list[str] | None) -> dict[str, str]:
+    return MODULE_THEMES[_theme_keys(modules)[0]]
+
 
 def _module_labels(modules: list[str] | None) -> str:
-    mods = modules or ["ado"]
-    labels = []
-    if "ado" in mods:
-        labels.append("Adó")
-    if "kontrolling" in mods:
-        labels.append("Kontrolling")
-    return " / ".join(labels) or "Adó"
+    keys = _theme_keys(modules)
+    return " / ".join(MODULE_THEMES[k]["label"] for k in keys)
+
+
+def _module_brand(modules: list[str] | None) -> str:
+    """Agent-név a fejléchez és a tárgyhoz: ADÓ Agent / Kontrolling Agent / ADÓ & Kontrolling Agent."""
+    keys = set(_theme_keys(modules))
+    if keys >= set(ALL_MODULES):
+        return "ADÓ & Kontrolling Agent"
+    if "kontrolling" in keys:
+        return "Kontrolling Agent"
+    return "ADÓ Agent"
+
+
+def _human_date(raw: str = "") -> str:
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    try:
+        return datetime.fromisoformat(val[:10]).strftime("%Y. %m. %d.")
+    except Exception:
+        return val
+
+
+def _excerpt(text: str, limit: int = 220) -> str:
+    clean = " ".join((text or "").split())
+    if len(clean) <= limit:
+        return clean
+    return clean[: limit - 1].rstrip() + "…"
+
+
+def _item_state(it: LegislativeItem) -> tuple[str, str]:
+    """(címke, szín) az állapotjelvényhez."""
+    if it.is_bill and it.is_new:
+        return "ÚJ T/ JAVASLAT", "#b45309"
+    if it.is_new:
+        return "ÚJ", "#0e7490"
+    if it.is_updated:
+        return "FRISSÜLT", "#7c3aed"
+    return "AKTUÁLIS", MUTED
+
+
+def _secondary_theme(it: LegislativeItem) -> dict[str, str]:
+    """A tétel elsődleges moduljának témája (a kártya színéhez)."""
+    keys = _theme_keys(it.modules)
+    return MODULE_THEMES[keys[0]]
+
+
+def _filter_by_modules(
+    items: list[LegislativeItem], modules: list[str] | tuple[str, ...] | None
+) -> list[LegislativeItem]:
+    mods = set(modules or ())
+    if not mods or mods >= set(ALL_MODULES):
+        return list(items)
+    return [it for it in items if mods & set(_theme_keys(it.modules))]
+
+
+# ---------------------------------------------------------------------------
+# Webhook payload
+# ---------------------------------------------------------------------------
 
 
 def _build_webhook_payload(
@@ -28,7 +132,7 @@ def _build_webhook_payload(
     text_lines: list[str],
     html_facts: list[tuple[str, str]] | None = None,
     webhook_url: str = "",
-    theme_color: str = "059669",
+    theme_color: str = "15803D",
     extra_items: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     url_low = (webhook_url or "").lower()
@@ -44,6 +148,7 @@ def _build_webhook_payload(
                 "size": "Medium",
                 "weight": "Bolder",
                 "text": title,
+                "color": "Good" if theme_color.lower().startswith("15") else "Accent",
             }
         ]
         for line in text_lines[:15]:
@@ -74,9 +179,7 @@ def _build_webhook_payload(
     }
     if html_facts:
         payload["sections"] = [
-            {
-                "facts": [{"name": k, "value": v} for k, v in html_facts],
-            }
+            {"facts": [{"name": k, "value": v} for k, v in html_facts]},
         ]
     if extra_items:
         payload["items"] = extra_items
@@ -94,6 +197,11 @@ def _send_webhook(
     with httpx.Client(**kwargs) as client:
         resp = client.post(webhook_url, json=payload)
         resp.raise_for_status()
+
+
+# ---------------------------------------------------------------------------
+# SMTP
+# ---------------------------------------------------------------------------
 
 
 def _send_smtp(
@@ -144,59 +252,286 @@ def _send_smtp(
             server.send_message(msg)
 
 
-def _dispatch_channels(
+def _valid_email(raw: str | None) -> str:
+    val = (raw or "").strip().lower()
+    if not val or val.count("@") != 1 or any(ch.isspace() for ch in val):
+        return ""
+    return val
+
+
+def _collect_smtp_targets(
+    eff: dict[str, Any], user_recipients: list[dict[str, Any]] | None
+) -> dict[frozenset[str], list[str]]:
+    """Címzettek modul-készlet szerint csoportosítva.
+
+    - A globális ``notify_emails`` címek (csapatpostafiók) minden modult megkapnak.
+    - A felhasználók csak a saját ``allowed_modules`` körüket; admin a bejelölt modulokat.
+    """
+    per_email: dict[str, set[str]] = {}
+    for raw in eff.get("notify_emails") or []:
+        email = _valid_email(raw)
+        if email:
+            per_email.setdefault(email, set()).update(ALL_MODULES)
+    for user in user_recipients or []:
+        email = _valid_email(user.get("email"))
+        if not email:
+            continue
+        mods = {m for m in (user.get("allowed_modules") or []) if m in ALL_MODULES}
+        if not mods:
+            continue
+        per_email.setdefault(email, set()).update(mods)
+
+    groups: dict[frozenset[str], list[str]] = {}
+    for email, mods in per_email.items():
+        groups.setdefault(frozenset(mods), []).append(email)
+    return {key: sorted(val) for key, val in groups.items()}
+
+
+# ---------------------------------------------------------------------------
+# HTML építőelemek (e-mail kliens-biztos: táblázatok, inline stílusok)
+# ---------------------------------------------------------------------------
+
+
+def _stat_tile(label: str, value: str, color: str, soft: str, border: str) -> str:
+    return (
+        f'<td width="33%" style="padding:0 4px">'
+        f'<table width="100%" cellpadding="0" cellspacing="0" style="background:{soft};'
+        f"border:1px solid {border};border-radius:10px\">"
+        f'<tr><td align="center" style="padding:12px 6px">'
+        f'<div style="font-family:{FONT_STACK};font-size:22px;font-weight:700;color:{color};'
+        f'line-height:1.1">{html.escape(value)}</div>'
+        f'<div style="font-family:{FONT_STACK};font-size:11px;color:{MUTED};'
+        f'letter-spacing:.03em;text-transform:uppercase;padding-top:4px">{html.escape(label)}</div>'
+        f"</td></tr></table></td>"
+    )
+
+
+def _item_card(it: LegislativeItem) -> str:
+    theme = _secondary_theme(it)
+    state_label, state_color = _item_state(it)
+    ref = f" · {html.escape(it.document_ref)}" if it.document_ref else ""
+    eff = f" · Hatály: {html.escape(_human_date(it.effective_date))}" if it.effective_date else ""
+    summary = _excerpt(it.summary, 200)
+    summary_html = (
+        f'<div style="font-family:{FONT_STACK};font-size:12.5px;color:{MUTED};'
+        f'line-height:1.5;padding-top:6px">{html.escape(summary)}</div>'
+        if summary
+        else ""
+    )
+    return (
+        '<tr><td style="padding:0 0 10px 0">'
+        f'<table width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;'
+        f"border:1px solid {LINE};border-left:4px solid {theme['primary']};border-radius:8px\">"
+        '<tr><td style="padding:13px 16px 13px 14px">'
+        f'<div style="font-family:{FONT_STACK};font-size:10.5px;font-weight:700;'
+        f'letter-spacing:.06em;color:{state_color};text-transform:uppercase">'
+        f"{html.escape(state_label)}"
+        f'<span style="color:{theme["primary"]};font-weight:700"> · {html.escape(_module_labels(it.modules)).upper()}</span>'
+        f'<span style="color:{MUTED};font-weight:600"> · {int(it.relevance_score)} pont</span></div>'
+        f'<div style="padding-top:5px"><a href="{html.escape(it.url)}" '
+        f'style="font-family:{FONT_STACK};font-size:15px;font-weight:600;color:{INK};'
+        f'text-decoration:none;line-height:1.4">{html.escape(it.title)}</a></div>'
+        f"{summary_html}"
+        + (
+            f'<div style="font-family:{FONT_STACK};font-size:11.5px;color:#94a3b8;padding-top:7px">'
+            f"{ref.lstrip(' ·')}{eff}</div>"
+            if (ref or eff)
+            else ""
+        )
+        + "</td></tr></table></td></tr>"
+    )
+
+
+def _email_shell(
+    *,
+    heading: str,
+    subtitle: str,
+    modules: list[str] | None,
+    inner: str,
+    footer_note: str = "",
+    footer_label: str = "automatikus összefoglaló",
+) -> str:
+    theme = _theme_for(modules)
+    keys = set(_theme_keys(modules))
+    accent_bar = (
+        f"background:linear-gradient(90deg,{MODULE_THEMES['ado']['primary']} 0%,"
+        f"{MODULE_THEMES['kontrolling']['primary']} 100%)"
+        if keys >= set(ALL_MODULES)
+        else f"background:{theme['primary']}"
+    )
+    today = date.today().strftime("%Y. %m. %d.")
+    footer = (
+        f'<div style="font-family:{FONT_STACK};font-size:11.5px;color:#94a3b8;'
+        f'line-height:1.6;padding-top:6px">{footer_note}</div>'
+        if footer_note
+        else ""
+    )
+    return f"""<!DOCTYPE html>
+<html lang="hu"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{html.escape(heading)}</title></head>
+<body style="margin:0;padding:0;background:{BG}">
+<div style="display:none;font-size:1px;color:{BG}">{html.escape(subtitle)}</div>
+<table width="100%" cellpadding="0" cellspacing="0" style="background:{BG};padding:28px 12px">
+<tr><td align="center">
+<table width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid {LINE}">
+<tr><td style="height:5px;{accent_bar};font-size:0;line-height:0">&nbsp;</td></tr>
+<tr><td style="background:{INK};padding:22px 28px 20px 28px">
+  <div style="font-family:{FONT_STACK};font-size:11px;font-weight:700;letter-spacing:.12em;color:{theme['on_dark']};text-transform:uppercase">{html.escape(_module_brand(modules))}</div>
+  <div style="font-family:{FONT_STACK};font-size:21px;font-weight:700;color:#ffffff;padding-top:6px;line-height:1.3">{html.escape(heading)}</div>
+  <div style="font-family:{FONT_STACK};font-size:13px;color:#cbd5e1;padding-top:6px">{html.escape(subtitle)}</div>
+</td></tr>
+<tr><td style="padding:22px 24px 6px 24px">{inner}</td></tr>
+<tr><td style="padding:14px 28px 24px 28px;border-top:1px solid {LINE}">
+  {footer}
+  <div style="font-family:{FONT_STACK};font-size:11.5px;color:#94a3b8;padding-top:4px">
+    {today} · {html.escape(_module_brand(modules))} · {html.escape(footer_label)}
+  </div>
+</td></tr>
+</table>
+</td></tr></table>
+</body></html>"""
+
+
+# ---------------------------------------------------------------------------
+# Digest renderelés
+# ---------------------------------------------------------------------------
+
+
+def _render_digest_body(
+    alerts: list[LegislativeItem],
+    subject: str,
+    *,
+    modules: list[str] | None = None,
+    heading: str | None = None,
+    subtitle: str = "",
+    footer_note: str = "",
+    footer_label: str = "automatikus összefoglaló",
+) -> tuple[list[str], str, list[tuple[str, str]], list[dict[str, Any]]]:
+    """Közös szöveg/HTML/tény/extra-blokk építése az összefoglalóhoz."""
+    bills_count = sum(1 for x in alerts if x.is_bill and x.is_new)
+    new_cnt = sum(1 for x in alerts if x.is_new)
+    upd_cnt = sum(1 for x in alerts if x.is_updated)
+    shown = alerts[:12]
+
+    text_lines: list[str] = [
+        f"{len(alerts)} kiemelt tétel · {bills_count} új T/ javaslat · {new_cnt} új / {upd_cnt} frissült:"
+    ]
+    cards: list[str] = []
+    extra_items: list[dict[str, Any]] = []
+
+    for it in shown:
+        state = "ÚJ T/ JAVASLAT" if (it.is_bill and it.is_new) else ("ÚJ" if it.is_new else "FRISSÜLT")
+        mod_lbl = _module_labels(it.modules)
+        ref_str = f" ({it.document_ref})" if it.document_ref else ""
+        eff_str = f" • Hatály: {_human_date(it.effective_date)}" if it.effective_date else ""
+        text_lines.append(
+            f"• [{state}] [{mod_lbl}] {it.title}{ref_str} — {int(it.relevance_score)} pont{eff_str}\n  {it.url}"
+        )
+        cards.append(_item_card(it))
+        extra_items.append(
+            {
+                "title": it.title,
+                "url": it.url,
+                "modules": it.modules,
+                "document_ref": it.document_ref,
+                "relevance_score": it.relevance_score,
+                "is_bill": it.is_bill,
+                "is_new": it.is_new,
+                "is_updated": it.is_updated,
+            }
+        )
+
+    if len(alerts) > 12:
+        text_lines.append(f"… és további {len(alerts) - 12} tétel az alkalmazásban.")
+        cards.append(
+            f'<div style="font-family:{FONT_STACK};font-size:12.5px;color:{MUTED};'
+            f'padding:2px 0 12px 2px">… és további <strong>{len(alerts) - 12}</strong> tétel '
+            f"vár az alkalmazásban.</div>"
+        )
+
+    theme = _theme_for(modules or (alerts[0].modules if alerts else None))
+    stats = (
+        '<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:20px">'
+        "<tr>"
+        + _stat_tile("Kiemelt tétel", str(len(alerts)), theme["primary"], theme["soft"], theme["border"])
+        + _stat_tile("Új T/ javaslat", str(bills_count), theme["primary"], theme["soft"], theme["border"])
+        + _stat_tile("Új / frissült", f"{new_cnt} / {upd_cnt}", theme["primary"], theme["soft"], theme["border"])
+        + "</tr></table>"
+    )
+    inner = stats + ('<table width="100%" cellpadding="0" cellspacing="0">' + "".join(cards) + "</table>")
+    html_body = _email_shell(
+        heading=heading or subject,
+        subtitle=subtitle or f"{len(alerts)} tétel érdemes a figyelmedre",
+        modules=modules or (alerts[0].modules if alerts else None),
+        inner=inner,
+        footer_note=footer_note,
+        footer_label=footer_label,
+    )
+    facts = [
+        ("Kiemelt találatok", str(len(alerts))),
+        ("Új T/ javaslatok", str(bills_count)),
+        ("Új / frissült", f"{new_cnt} / {upd_cnt}"),
+    ]
+    return text_lines, html_body, facts, extra_items
+
+
+# ---------------------------------------------------------------------------
+# Kiküldés
+# ---------------------------------------------------------------------------
+
+
+def _dispatch_webhook(
     eff: dict[str, Any],
     subject: str,
     text_lines: list[str],
-    html_body: str,
-    facts: list[tuple[str, str]] | None = None,
-    extra_items: list[dict[str, Any]] | None = None,
-    transport: httpx.BaseTransport | None = None,
-    smtp_factory: Callable[..., Any] | None = None,
-) -> dict[str, Any]:
-    channels: list[str] = []
-    errors: list[str] = []
+    facts: list[tuple[str, str]] | None,
+    extra_items: list[dict[str, Any]] | None,
+    modules: list[str] | None,
+    transport: httpx.BaseTransport | None,
+    errors: list[str],
+) -> bool:
+    webhook_url = (eff.get("webhook_url") or "").strip()
+    if not webhook_url:
+        return False
+    theme_color = _theme_for(modules)["primary"].lstrip("#")
+    try:
+        payload = _build_webhook_payload(
+            title=subject,
+            text_lines=text_lines,
+            html_facts=facts,
+            webhook_url=webhook_url,
+            theme_color=theme_color,
+            extra_items=extra_items,
+        )
+        _send_webhook(webhook_url, payload, transport=transport)
+        return True
+    except Exception as exc:  # pragma: no cover - hálózati hiba
+        errors.append(f"Webhook küldési hiba: {exc.__class__.__name__}")
+        return False
 
-    webhook_url = eff.get("webhook_url", "").strip()
-    if webhook_url:
-        try:
-            payload = _build_webhook_payload(
-                title=subject,
-                text_lines=text_lines,
-                html_facts=facts,
-                webhook_url=webhook_url,
-                extra_items=extra_items,
-            )
-            _send_webhook(webhook_url, payload, transport=transport)
-            channels.append("webhook")
-        except Exception as exc:
-            errors.append(f"Webhook küldési hiba: {exc.__class__.__name__}")
 
-    smtp_host = eff.get("smtp_host", "").strip()
-    recipients = eff.get("notify_emails") or []
-    if smtp_host and recipients:
-        try:
-            _send_smtp(
-                smtp_host=smtp_host,
-                smtp_port=int(eff.get("smtp_port", 587) or 587),
-                smtp_user=eff.get("smtp_user", ""),
-                smtp_pass=eff.get("smtp_pass", ""),
-                smtp_from=eff.get("smtp_from") or eff.get("smtp_user") or "ado-agent@localhost",
-                recipients=list(recipients),
-                subject=subject,
-                text_body="\n".join([subject, "", *text_lines]),
-                html_body=html_body,
-                smtp_factory=smtp_factory,
-            )
-            channels.append("smtp")
-        except Exception as exc:
-            errors.append(f"SMTP küldési hiba: {exc.__class__.__name__}")
+def _smtp_ready(eff: dict[str, Any]) -> bool:
+    return bool((eff.get("smtp_host") or "").strip())
 
+
+def _smtp_kwargs(eff: dict[str, Any]) -> dict[str, Any]:
     return {
-        "sent": bool(channels),
-        "channels": channels,
-        "errors": errors,
+        "smtp_host": (eff.get("smtp_host") or "").strip(),
+        "smtp_port": int(eff.get("smtp_port", 587) or 587),
+        "smtp_user": eff.get("smtp_user", ""),
+        "smtp_pass": eff.get("smtp_pass", ""),
+        "smtp_from": eff.get("smtp_from") or eff.get("smtp_user") or "ado-agent@localhost",
     }
+
+
+def _plain_email(subject: str, text_lines: list[str]) -> str:
+    return "\n".join([subject, "", *text_lines])
+
+
+# ---------------------------------------------------------------------------
+# Fő belépési pontok
+# ---------------------------------------------------------------------------
 
 
 def select_alert_items(
@@ -223,77 +558,107 @@ def select_alert_items(
     return alerts
 
 
-
-def _render_digest_body(
+def _send_digest(
+    *,
+    eff: dict[str, Any],
     alerts: list[LegislativeItem],
-    subject: str,
-) -> tuple[list[str], str, list[tuple[str, str]], list[dict[str, Any]]]:
-    """Közös szöveg/HTML/tény/pontszám-blokk építése az összefoglalóhoz (scan digest és kézi küldés)."""
-    bills_count = sum(1 for x in alerts if x.is_bill and x.is_new)
-    new_cnt = sum(1 for x in alerts if x.is_new)
-    upd_cnt = sum(1 for x in alerts if x.is_updated)
+    subject_base: str,
+    requester_note: str,
+    user_recipients: list[dict[str, Any]] | None,
+    transport: httpx.BaseTransport | None,
+    smtp_factory: Callable[..., Any] | None,
+    footer_label: str = "automatikus összefoglaló",
+) -> dict[str, Any]:
+    """Egy összefoglaló kiküldése: webhook = teljes digest, SMTP = címzettenként modul-szűrve."""
+    channels: list[str] = []
+    errors: list[str] = []
+    sent_recipients: list[str] = []
 
-    text_lines: list[str] = [
-        f"Összesen {len(alerts)} értesítésköteles tétel (ebből {bills_count} új T/ javaslat):"
-    ]
-    html_rows: list[str] = []
-    extra_items: list[dict[str, Any]] = []
-
-    for it in alerts[:12]:
-        state = "ÚJ" if it.is_new else "FRISSÜLT"
-        mod_lbl = _module_labels(it.modules)
-        bill_tag = " [T/ javaslat]" if it.is_bill else ""
-        ref_str = f" ({it.document_ref})" if it.document_ref else ""
-        eff_str = f" • Hatály: {it.effective_date}" if it.effective_date else ""
-        text_lines.append(
-            f"- [{state}] [{mod_lbl}]{bill_tag} {it.title}{ref_str} — Relevancia: {it.relevance_score}{eff_str} | {it.url}"
-        )
-        html_rows.append(
-            f"<li><strong>[{html.escape(state)}] [{html.escape(mod_lbl)}]{html.escape(bill_tag)}</strong> "
-            f"<a href=\"{html.escape(it.url)}\">{html.escape(it.title)}</a>"
-            f"{html.escape(ref_str)} — Pontszám: {int(it.relevance_score)}{html.escape(eff_str)}</li>"
-        )
-        extra_items.append(
-            {
-                "title": it.title,
-                "url": it.url,
-                "modules": it.modules,
-                "document_ref": it.document_ref,
-                "relevance_score": it.relevance_score,
-                "is_bill": it.is_bill,
-                "is_new": it.is_new,
-                "is_updated": it.is_updated,
-            }
-        )
-
-    if len(alerts) > 12:
-        text_lines.append(f"... és további {len(alerts) - 12} tétel az alkalmazásban.")
-
-    html_body = (
-        f"<html><body style='font-family:sans-serif;color:#0f172a'>"
-        f"<h2>{html.escape(subject)}</h2>"
-        f"<p>Új T/ javaslatok: <strong>{bills_count}</strong></p>"
-        f"<ul>{''.join(html_rows)}</ul>"
-        f"</body></html>"
+    full_text, full_html, full_facts, full_extra = _render_digest_body(
+        alerts,
+        subject_base,
+        modules=[m for m in ALL_MODULES if any(m in _theme_keys(it.modules) for it in alerts)],
+        subtitle=requester_note,
+        footer_note="",
+        footer_label=footer_label,
     )
-    facts = [
-        ("Kiemelt találatok", str(len(alerts))),
-        ("Új T/ javaslatok", str(bills_count)),
-        ("Új / frissült", f"{new_cnt} / {upd_cnt}"),
-    ]
-    return text_lines, html_body, facts, extra_items
+
+    all_mods = [m for m in ALL_MODULES if any(m in _theme_keys(it.modules) for it in alerts)]
+    if _dispatch_webhook(
+        eff,
+        f"{_module_brand(all_mods)} — {subject_base}",
+        full_text,
+        full_facts,
+        full_extra,
+        all_mods,
+        transport,
+        errors,
+    ):
+        channels.append("webhook")
+
+    if _smtp_ready(eff):
+        groups = _collect_smtp_targets(eff, user_recipients)
+        smtp_sent = False
+        for mods, recipients in groups.items():
+            scoped = _filter_by_modules(alerts, list(mods))
+            if not scoped:
+                continue
+            mod_list = [m for m in ALL_MODULES if m in mods]
+            brand = _module_brand(mod_list)
+            text_lines, html_body, facts, extra_items = _render_digest_body(
+                scoped,
+                f"{brand} — {subject_base}",
+                modules=mod_list,
+                subtitle=requester_note,
+                footer_note=_recipient_note(mod_list),
+                footer_label=footer_label,
+            )
+            try:
+                _send_smtp(
+                    recipients=recipients,
+                    subject=f"{brand} — {subject_base}",
+                    text_body=_plain_email(f"{brand} — {subject_base}", text_lines),
+                    html_body=html_body,
+                    smtp_factory=smtp_factory,
+                    **_smtp_kwargs(eff),
+                )
+                smtp_sent = True
+                sent_recipients.extend(recipients)
+            except Exception as exc:  # pragma: no cover - SMTP hiba
+                errors.append(f"SMTP küldési hiba: {exc.__class__.__name__}")
+        if smtp_sent:
+            channels.append("smtp")
+
+    return {
+        "sent": bool(channels),
+        "channels": channels,
+        "errors": errors,
+        "matched_count": len(alerts),
+        "recipients": sent_recipients,
+    }
+
+
+def _recipient_note(mods: list[str]) -> str:
+    labels = " és ".join(MODULE_THEMES[m]["label"] for m in mods)
+    if len(mods) >= len(ALL_MODULES):
+        return "Az összefoglalót az Adó és a Kontrolling modulhoz kapod (admin / csapatpostafiók)."
+    return f"Az összefoglalót a(z) {labels} modulhoz kapod – csak a hozzád rendelt területek tételeit látod."
+
 
 def notify_scan_digest(
     config: AppConfig,
     items: list[LegislativeItem],
     transport: httpx.BaseTransport | None = None,
     smtp_factory: Callable[..., Any] | None = None,
+    user_recipients: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Ellenőrzés utáni magyar nyelvű összefoglaló értesítés küldése, ha engedélyezve van."""
     eff = config.get_effective_notification_settings()
     if not eff["notify_enabled"] or not eff["notify_on_scan"]:
         return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
-    if not eff["webhook_url"] and not (eff["smtp_host"] and eff["notify_emails"]):
+    if not eff["webhook_url"] and not (
+        _smtp_ready(eff) and _collect_smtp_targets(eff, user_recipients)
+    ):
         return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
 
     alerts = select_alert_items(items, min_relevance=eff["notify_min_relevance"])
@@ -302,21 +667,18 @@ def notify_scan_digest(
 
     new_cnt = sum(1 for x in alerts if x.is_new)
     upd_cnt = sum(1 for x in alerts if x.is_updated)
-    subject = f"ADÓ & Kontrolling Agent — {len(alerts)} kiemelt változás ({new_cnt} új, {upd_cnt} frissült)"
-    text_lines, html_body, facts, extra_items = _render_digest_body(alerts, subject)
-
-    res = _dispatch_channels(
+    subject_base = f"{len(alerts)} kiemelt változás ({new_cnt} új, {upd_cnt} frissült)"
+    return _send_digest(
         eff=eff,
-        subject=subject,
-        text_lines=text_lines,
-        html_body=html_body,
-        facts=facts,
-        extra_items=extra_items,
+        alerts=alerts,
+        subject_base=subject_base,
+        requester_note="Automatikus ellenőrzés utáni összefoglaló",
+        user_recipients=user_recipients,
         transport=transport,
         smtp_factory=smtp_factory,
+        footer_label="automatikus összefoglaló",
     )
-    res["matched_count"] = len(alerts)
-    return res
+
 
 def notify_digest_now(
     config: AppConfig,
@@ -324,24 +686,30 @@ def notify_digest_now(
     transport: httpx.BaseTransport | None = None,
     smtp_factory: Callable[..., Any] | None = None,
     requester_name: str = "",
+    user_recipients: list[dict[str, Any]] | None = None,
+    days: int = 90,
 ) -> dict[str, Any]:
     """Kézi összefoglaló küldése az éles digest formátumában (admin gomb a Beállításokból).
 
     Szándékosan NEM függ a notify_enabled / notify_on_scan kapcsolótól (explicit admin akció,
-    mint a teszt értesítés), de legalább egy csatorna beállítva kell legyen
-    (webhook URL vagy SMTP szerver + címzettek). A kapott tételeket relevancia szerint
-    sorba rendezi és legfeljebb 12-et küld. Nem érinti az is_new / is_updated jelzéseket.
+    mint a teszt értesítés), de legalább egy csatorna beállítva kell legyen.
+    A címzettek modul-szűrten kapják a levelet; legfeljebb 12 tétel megy ki fejenként.
     """
     eff = config.get_effective_notification_settings()
+    groups = _collect_smtp_targets(eff, user_recipients)
     has_webhook = bool(eff["webhook_url"])
-    has_smtp = bool(eff["smtp_host"] and eff["notify_emails"])
+    has_smtp = _smtp_ready(eff) and bool(groups)
     if not has_webhook and not has_smtp:
+        msg = (
+            "Nincs beállított értesítési csatorna. Adj meg Webhook URL-t, vagy SMTP szervert "
+            "és legalább egy címzettet (globális címzett vagy felhasználói e-mail a Csoport ablakban)."
+        )
         return {
             "sent": False,
             "channels": [],
-            "errors": ["Nincs beállított értesítési csatorna (Webhook URL vagy SMTP)."],
+            "errors": [msg],
             "matched_count": 0,
-            "message": "Nincs beállított értesítési csatorna (Webhook URL vagy SMTP).",
+            "message": msg,
         }
 
     chosen = sorted(
@@ -363,25 +731,23 @@ def notify_digest_now(
         }
 
     who = (requester_name or "Admin").strip() or "Admin"
-    new_cnt = sum(1 for x in chosen if x.is_new)
-    upd_cnt = sum(1 for x in chosen if x.is_updated)
-    subject = f"ADÓ & Kontrolling Agent — {len(chosen)} kiemelt tétel (kézi összefoglaló, {who})"
-    text_lines, html_body, facts, extra_items = _render_digest_body(chosen, subject)
-    facts = [*facts, ("Küldő", who)]
-
-    res = _dispatch_channels(
+    subject_base = f"{len(chosen)} kiemelt tétel (kézi összefoglaló, {who})"
+    res = _send_digest(
         eff=eff,
-        subject=subject,
-        text_lines=text_lines,
-        html_body=html_body,
-        facts=facts,
-        extra_items=extra_items,
+        alerts=chosen,
+        subject_base=subject_base,
+        requester_note=f"Kézi összefoglaló · indította: {who} · utolsó {days} nap",
+        user_recipients=user_recipients,
         transport=transport,
         smtp_factory=smtp_factory,
+        footer_label="kézi összefoglaló",
     )
-    res["matched_count"] = len(chosen)
     if res["sent"] and not res["errors"]:
-        res["message"] = f"Kézi összefoglaló elküldve ({len(chosen)} tétel, {', '.join(res['channels'])})."
+        res["message"] = (
+            f"Kézi összefoglaló elküldve ({len(chosen)} tétel, {', '.join(res['channels'])}"
+            + (f", {len(res.get('recipients') or [])} e-mail címzett" if res.get("recipients") else "")
+            + ")."
+        )
     elif res["sent"]:
         res["message"] = f"Részleges siker ({', '.join(res['channels'])}), hiba: {'; '.join(res['errors'])}"
     else:
@@ -395,19 +761,26 @@ def notify_comment(
     comment: dict[str, Any],
     transport: httpx.BaseTransport | None = None,
     smtp_factory: Callable[..., Any] | None = None,
+    user_recipients: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Csoportos megjegyzés értesítés (opcionális, ha engedélyezve van)."""
+    """Csoportos megjegyzés értesítés (opcionális, ha engedélyezve van).
+
+    Csak az érintett modulra jogosult címzettek kapják meg.
+    """
     eff = config.get_effective_notification_settings()
     if not eff["notify_enabled"] or not eff["notify_on_comments"]:
         return {"sent": False, "channels": [], "errors": []}
-    if not eff["webhook_url"] and not (eff["smtp_host"] and eff["notify_emails"]):
+    groups = _collect_smtp_targets(eff, user_recipients)
+    if not eff["webhook_url"] and not (_smtp_ready(eff) and groups):
         return {"sent": False, "channels": [], "errors": []}
 
     author = comment.get("author_name") or "Felhasználó"
     body = (comment.get("body") or "").strip()
     item_title = item_info.get("title") or item_info.get("item_key") or "Jogszabály"
     item_url = item_info.get("url") or ""
-    mod_lbl = _module_labels(item_info.get("modules"))
+    item_mods = _theme_keys(item_info.get("modules"))
+    mod_lbl = _module_labels(item_mods)
+    theme = _theme_for(item_mods)
 
     subject = f"[{mod_lbl}] Új megjegyzés: {author}"
     text_lines = [
@@ -418,22 +791,49 @@ def notify_comment(
     if item_url:
         text_lines.append(f"Hivatkozás: {item_url}")
 
-    html_body = (
-        f"<html><body style='font-family:sans-serif;color:#0f172a'>"
-        f"<h3>{html.escape(subject)}</h3>"
-        f"<p><strong>Tétel:</strong> <a href=\"{html.escape(item_url)}\">{html.escape(item_title)}</a></p>"
-        f"<blockquote>{html.escape(body)}</blockquote>"
-        f"</body></html>"
+    inner = (
+        '<table width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;'
+        f"border:1px solid {LINE};border-left:4px solid {theme['primary']};border-radius:8px\">"
+        '<tr><td style="padding:14px 16px">'
+        f'<div style="font-family:{FONT_STACK};font-size:12px;color:{MUTED};padding-bottom:6px">'
+        f"<strong>Tétel:</strong> <a href=\"{html.escape(item_url)}\" style=\"color:{theme['primary']};"
+        f'text-decoration:none">{html.escape(item_title)}</a></div>'
+        f'<div style="font-family:{FONT_STACK};font-size:14px;color:{INK};line-height:1.6;'
+        f'background:{theme["soft"]};border-radius:8px;padding:12px 14px">{html.escape(body)}</div>'
+        f'<div style="font-family:{FONT_STACK};font-size:12px;color:{MUTED};padding-top:10px">'
+        f"Szerző: <strong>{html.escape(author)}</strong></div>"
+        "</td></tr></table>"
     )
-    return _dispatch_channels(
-        eff=eff,
-        subject=subject,
-        text_lines=text_lines,
-        html_body=html_body,
-        facts=[("Modul", mod_lbl), ("Szerző", author)],
-        transport=transport,
-        smtp_factory=smtp_factory,
+    html_body = _email_shell(
+        heading=f"Új megjegyzés: {item_title}",
+        subtitle=f"{author} hozzászólt a(z) {mod_lbl} modulban",
+        modules=item_mods,
+        inner=inner,
+        footer_note=_recipient_note(item_mods),
     )
+
+    channels: list[str] = []
+    errors: list[str] = []
+    if _dispatch_webhook(eff, subject, text_lines, [("Modul", mod_lbl), ("Szerző", author)], None, item_mods, transport, errors):
+        channels.append("webhook")
+    if _smtp_ready(eff):
+        for mods, recipients in groups.items():
+            if not (set(mods) & set(item_mods)):
+                continue
+            try:
+                _send_smtp(
+                    recipients=recipients,
+                    subject=subject,
+                    text_body=_plain_email(subject, text_lines),
+                    html_body=html_body,
+                    smtp_factory=smtp_factory,
+                    **_smtp_kwargs(eff),
+                )
+                channels.append("smtp")
+                break
+            except Exception as exc:  # pragma: no cover
+                errors.append(f"SMTP küldési hiba: {exc.__class__.__name__}")
+    return {"sent": bool(channels), "channels": channels, "errors": errors}
 
 
 def send_test_notification(
@@ -441,52 +841,82 @@ def send_test_notification(
     requester_name: str = "Admin",
     transport: httpx.BaseTransport | None = None,
     smtp_factory: Callable[..., Any] | None = None,
+    user_recipients: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Teszt értesítés küldése a beállított Webhook / SMTP csatornákra."""
+    """Teszt értesítés küldése a beállított Webhook / SMTP csatornákra.
+
+    A teszt a globális címzetteknek megy (ha van ilyen), különben a felhasználói
+    e-mail címekre – így csatorna-teszt akkor is lehetséges, ha nincs csapatpostafiók.
+    """
     eff = config.get_effective_notification_settings()
+    groups = _collect_smtp_targets(eff, user_recipients)
     has_webhook = bool(eff["webhook_url"])
-    has_smtp = bool(eff["smtp_host"] and eff["notify_emails"])
+    has_smtp = _smtp_ready(eff) and bool(groups)
     if not has_webhook and not has_smtp:
         return {
             "ok": False,
             "sent": False,
             "channels": [],
             "errors": ["Nincs beállítva Webhook URL vagy SMTP szerver + címzett e-mail."],
-            "message": "Nincs beállítva értesítési csatorna (Webhook URL vagy SMTP).",
+            "message": (
+                "Nincs beállított értesítési csatorna. Adj meg Webhook URL-t, vagy SMTP szervert "
+                "és legalább egy címzettet."
+            ),
         }
 
+    who = requester_name or "Admin"
     subject = "ADÓ & Kontrolling Agent — Teszt értesítés"
     text_lines = [
-        f"Ez egy teszt értesítés az ADÓ & Kontrolling Agent rendszerből (indította: {requester_name or 'Admin'}).",
+        f"Ez egy teszt értesítés az ADÓ & Kontrolling Agent rendszerből (indította: {who}).",
         "A csatorna-beállítás sikeresen működik.",
+        "Az éles összefoglalók modul szerint címzettek: mindenki csak a saját területét kapja.",
     ]
-    html_body = (
-        "<html><body style='font-family:sans-serif;color:#0f172a'>"
-        "<h3>ADÓ &amp; Kontrolling Agent — Teszt értesítés</h3>"
-        f"<p>Indította: <strong>{html.escape(requester_name or 'Admin')}</strong></p>"
-        "<p>A beállított értesítési csatorna megfelelően működik.</p>"
-        "</body></html>"
+    inner = (
+        f'<div style="font-family:{FONT_STACK};font-size:14px;color:{INK};line-height:1.6">'
+        "A beállított értesítési csatorna megfelelően működik.<br>"
+        '<span style="color:{MUTED}">Az éles összefoglalókat mindenki a saját moduljai szerint kapja '
+        "(Adó / Kontrolling), az admin és a csapatpostafiók pedig a bejelölt kör szerint.</span></div>"
     )
-    res = _dispatch_channels(
-        eff=eff,
-        subject=subject,
-        text_lines=text_lines,
-        html_body=html_body,
-        facts=[("Típus", "Teszt értesítés"), ("Indította", requester_name or "Admin")],
-        transport=transport,
-        smtp_factory=smtp_factory,
+    html_body = _email_shell(
+        heading="Teszt értesítés",
+        subtitle=f"Indította: {who}",
+        modules=list(ALL_MODULES),
+        inner=f'<table width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;'
+        f'border:1px solid {LINE};border-radius:10px"><tr><td style="padding:18px 20px">{inner}</td></tr></table>',
     )
-    ok = bool(res["sent"] and not res["errors"])
-    if res["sent"] and res["errors"]:
-        msg = f"Részleges siker ({', '.join(res['channels'])}), hiba: {'; '.join(res['errors'])}"
-    elif res["sent"]:
-        msg = f"Teszt értesítés sikeresen elküldve ({', '.join(res['channels'])})."
+
+    channels: list[str] = []
+    errors: list[str] = []
+    if _dispatch_webhook(eff, subject, text_lines, [("Típus", "Teszt értesítés"), ("Indította", who)], None, list(ALL_MODULES), transport, errors):
+        channels.append("webhook")
+    if _smtp_ready(eff):
+        global_targets = [_valid_email(e) for e in (eff.get("notify_emails") or []) if _valid_email(e)]
+        targets = global_targets or sorted({e for emails in groups.values() for e in emails})
+        if targets:
+            try:
+                _send_smtp(
+                    recipients=targets,
+                    subject=subject,
+                    text_body=_plain_email(subject, text_lines),
+                    html_body=html_body,
+                    smtp_factory=smtp_factory,
+                    **_smtp_kwargs(eff),
+                )
+                channels.append("smtp")
+            except Exception as exc:  # pragma: no cover
+                errors.append(f"SMTP küldési hiba: {exc.__class__.__name__}")
+
+    ok = bool(channels and not errors)
+    if channels and errors:
+        msg = f"Részleges siker ({', '.join(channels)}), hiba: {'; '.join(errors)}"
+    elif channels:
+        msg = f"Teszt értesítés sikeresen elküldve ({', '.join(channels)})."
     else:
-        msg = "; ".join(res["errors"]) or "Az értesítés küldése sikertelen."
+        msg = "; ".join(errors) or "Az értesítés küldése sikertelen."
     return {
         "ok": ok,
-        "sent": res["sent"],
-        "channels": res["channels"],
-        "errors": res["errors"],
+        "sent": bool(channels),
+        "channels": channels,
+        "errors": errors,
         "message": msg,
     }

@@ -327,10 +327,16 @@
               <input id="inp-smtp-from" type="text" placeholder="ado-agent@ceg.hu">
             </label>
             <label>
-              <span class="small muted">Címzett e-mailek (vesszővel elválasztva)</span>
+              <span class="small muted">Csapatpostafiók (vesszővel elválasztva) – minden modult megkap</span>
               <input id="inp-notify-emails" type="text" placeholder="ado@ceg.hu, kontrolling@ceg.hu">
             </label>
           </div>
+
+          <p class="small muted" style="margin:2px 0 0">
+            A <strong>Csoport</strong> ablakban megadott e-mail címekre modul szerint megy a levél:
+            az Adóhoz rendelt kolléga csak az adós tételeket kapja, a kontrollingos csak a kontrollingot,
+            az admin mindkettőt (a bejelölt modulok szerint). A fenti csapatpostafiók mindent megkap.
+          </p>
 
           <div class="notif-actions">
             <button id="btn-test-notification" class="btn btn-ghost btn-sm" type="button">📨 Teszt értesítés küldése</button>
@@ -353,7 +359,7 @@
         <button class="modal-close" data-close="modal-users" type="button">✕</button>
       </div>
       <div class="modal-body">
-        <p class="muted">Minden csoporttag külön olvasott/olvasatlan és kiemelt listát kap, és beállítható, hogy az Adó Agent és/vagy a Kontrolling Agent modult lássa.</p>
+        <p class="muted">Minden csoporttag külön olvasott/olvasatlan és kiemelt listát kap, és beállítható, hogy az Adó Agent és/vagy a Kontrolling Agent modult lássa. <strong>E-mail cím</strong> megadásával az illető megkapja az összefoglaló leveleket – csak a saját moduljairól.</p>
         <div id="users-manager-list" class="sources-manager-list"></div>
 
         <hr>
@@ -362,6 +368,7 @@
           <input id="new-user-username" type="text" placeholder="Felhasználónév (pl. anna)" required>
           <input id="new-user-display" type="text" placeholder="Megjelenített név (pl. Kiss Anna)">
           <input id="new-user-password" type="password" placeholder="Jelszó (min. 4 kar.)" required>
+          <input id="new-user-email" type="email" placeholder="E-mail cím (értesítésekhez, pl. anna@ceg.hu)">
           <div class="user-mod-checks">
             <label class="toggle-chip">
               <input type="checkbox" id="new-user-mod-ado" checked> Adó
