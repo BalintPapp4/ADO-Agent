@@ -192,7 +192,12 @@ class TaxScanner:
         total_updated += promoted
 
         try:
-            notify_scan_digest(self.config, all_items)
+            recipients = [
+                {"email": u.get("email", ""), "allowed_modules": u.get("allowed_modules") or []}
+                for u in self.db.list_users()
+                if (u.get("email") or "").strip()
+            ]
+            notify_scan_digest(self.config, all_items, user_recipients=recipients)
         except Exception:
             pass
 

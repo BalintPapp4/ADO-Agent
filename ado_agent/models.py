@@ -8,6 +8,19 @@ from typing import Any
 VALID_MODULES: tuple[str, ...] = ("ado", "kontrolling")
 
 
+def normalize_email(raw: Any) -> str:
+    """Értesítési e-mail cím tisztítása/validálása; üres string, ha érvénytelen vagy üres."""
+    val = str(raw or "").strip().lower()
+    if not val:
+        return ""
+    if len(val) > 254 or val.count("@") != 1:
+        raise ValueError(f"Érvénytelen e-mail cím: {val}")
+    local, _, domain = val.partition("@")
+    if not local or "." not in domain or any(ch.isspace() for ch in val):
+        raise ValueError(f"Érvénytelen e-mail cím: {val}")
+    return val
+
+
 def normalize_module(value: str | None, default: str = "ado") -> str:
     low = str(value or "").strip().lower()
     if low in VALID_MODULES:

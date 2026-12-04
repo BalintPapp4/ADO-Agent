@@ -26,7 +26,14 @@ from .classifier import (
     strip_accents,
     strip_nav_boilerplate,
 )
-from .models import VALID_MODULES, LegislativeItem, ScanSummary, normalize_module, normalize_modules
+from .models import (
+    VALID_MODULES,
+    LegislativeItem,
+    ScanSummary,
+    normalize_email,
+    normalize_module,
+    normalize_modules,
+)
 
 
 def _hu_fold(text: str) -> str:
@@ -288,6 +295,11 @@ class Database:
                 conn.execute(
                     'UPDATE users SET allowed_modules = \'["ado", "kontrolling"]\' WHERE is_admin = 1'
                 )
+            if "email" not in user_cols:
+                # Értesítési e-mail cím (modul-szűrt, személyre szabott összefoglalóhoz)
+                conn.execute(
+                    "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''"
+                )
 
     # ---------------- Felhasználók ----------------
 
@@ -303,6 +315,7 @@ class Database:
             "display_name": row["display_name"],
             "is_admin": bool(row["is_admin"]),
             "allowed_modules": normalize_modules(parsed_mods, default=["ado"]),
+            "email": (row["email"] or "") if "email" in row.keys() else "",
             "created_at": row["created_at"],
         }
 
@@ -313,6 +326,7 @@ class Database:
         display_name: str = "",
         is_admin: bool = False,
         allowed_modules: list[str] | None = None,
+        email: str = "",
     ) -> dict[str, Any]:
         uname = username.strip().lower()
         if not uname or len(uname) < 2:
@@ -330,10 +344,10 @@ class Database:
             try:
                 cur = conn.execute(
                     """
-                    INSERT INTO users (username, display_name, password_hash, is_admin, allowed_modules, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO users (username, display_name, password_hash, is_admin, allowed_modules, email, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (uname, dname, pw_hash, 1 if is_admin else 0, json.dumps(mods), now),
+                    (uname, dname, pw_hash, 1 if is_admin else 0, json.dumps(mods), normalize_email(email), now),
                 )
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"A(z) '{uname}' felhasználónév már létezik.") from exc
@@ -343,17 +357,22 @@ class Database:
     def ensure_users_from_env(self, raw_spec: str) -> int:
         """
         Felhasználók betöltése ADO_USERS környezeti változóból.
-        Formátum (vesszővel vagy pontosvesszővel elválasztva):
+        Formátum (felhasználók között pontosvessző, modulokon belül vessző):
           felhasznalo:jelszo
           felhasznalo:jelszo:admin
           felhasznalo:jelszo:Megjelenített Név:admin
           felhasznalo:jelszo:Megjelenített Név:user:ado,kontrolling
+          felhasznalo:jelszo:Megjelenített Név:user:ado:anna@ceg.hu
         Meglévő felhasználót nem ír felül.
         """
         created = 0
         if not raw_spec.strip():
             return 0
-        entries = [e.strip() for e in raw_spec.replace(";", ",").split(",") if e.strip()]
+        # Vessző csak a modul-listán belül lehet; a felhasználókat pontosvessző választja el.
+        if ";" in raw_spec:
+            entries = [e.strip() for e in raw_spec.split(";") if e.strip()]
+        else:
+            entries = [e.strip() for e in raw_spec.split(",") if e.strip() and ":" in e]
         with self._lock, self._connect() as conn:
             for idx, entry in enumerate(entries):
                 parts = entry.split(":")
@@ -382,14 +401,15 @@ class Database:
                     raw_mods,
                     default=["ado", "kontrolling"] if is_admin else ["ado"],
                 )
+                raw_email = parts[5].strip() if len(parts) >= 6 else ""
                 exists = conn.execute(
                     "SELECT id FROM users WHERE username = ?", (uname,)
                 ).fetchone()
                 if exists is None:
                     conn.execute(
                         """
-                        INSERT INTO users (username, display_name, password_hash, is_admin, allowed_modules, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        INSERT INTO users (username, display_name, password_hash, is_admin, allowed_modules, email, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             uname,
@@ -397,6 +417,7 @@ class Database:
                             hash_password(pw),
                             1 if is_admin else 0,
                             json.dumps(mods),
+                            normalize_email(raw_email),
                             utc_now_iso(),
                         ),
                     )
@@ -412,6 +433,37 @@ class Database:
                 "UPDATE users SET allowed_modules = ? WHERE id = ?",
                 (json.dumps(mods), user_id),
             )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._row_to_user(row) if row else None
+
+    def update_user(
+        self,
+        user_id: int,
+        display_name: str | None = None,
+        email: str | None = None,
+        allowed_modules: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        sets: list[str] = []
+        params: list[Any] = []
+        if display_name is not None:
+            sets.append("display_name = ?")
+            params.append(display_name.strip() or "Felhasználó")
+        if email is not None:
+            sets.append("email = ?")
+            params.append(normalize_email(email))
+        if allowed_modules is not None:
+            mods = normalize_modules(allowed_modules, default=[])
+            if not mods:
+                raise ValueError("Legalább egy modult (ado vagy kontrolling) engedélyezni kell.")
+            sets.append("allowed_modules = ?")
+            params.append(json.dumps(mods))
+        if not sets:
+            return self.get_user_by_id(user_id)
+        params.append(user_id)
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = ?", params)
             if cur.rowcount == 0:
                 return None
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()

@@ -53,7 +53,8 @@ Minden találatot automatikusan pontoz, modulonként kategorizál és kiemeli az
 ## Környezeti változók (Web / Csoportos mód)
 
 - `ADO_AUTH_ENABLED=1`: Bejelentkezés és jogosultságkezelés (RBAC) bekapcsolása.
-- `ADO_USERS`: Kezdeti felhasználók (`felhasznalo:jelszo:Megjelenített Név:admin|user:ado,kontrolling`). Meglévő adatbázis-felhasználókat nem ír felül.
+- `ADO_USERS`: Kezdeti felhasználók, pontosvesszővel elválasztva (`felhasznalo:jelszo:Megjelenített Név:admin|user:ado,kontrolling:email@ceg.hu`). A modul-lista vesszős, az e-mail cím opcionális. Meglévő adatbázis-felhasználókat nem ír felül.
+  - Példa: `ADO_USERS="balint:Titok123:Papp Bálint:admin:ado,kontrolling:balint@ceg.hu;anna:Titok456:Kiss Anna:user:ado:anna@ceg.hu"`
 - `ADO_SECRET_KEY`: Titkos kulcs a munkamenet-sütikhez (hiányában a `/data/.secret_key` fájlban tárolódik).
 - `ADO_SESSION_DAYS`: Munkamenet élettartama napokban (alapértelmezett: `7`).
 - `ADO_MAX_WORKERS`: Párhuzamos lekérdező szálak száma (kisebb memóriás konténereken pl. `3`; mindig felülírja a `config.json` értékét).
@@ -64,6 +65,8 @@ Minden találatot automatikusan pontoz, modulonként kategorizál és kiemeli az
   - `ADO_WEBHOOK_URL` (MS Teams / Slack / JSON webhook)
   - `ADO_SMTP_HOST`, `ADO_SMTP_PORT` (`587`), `ADO_SMTP_USER`, `ADO_SMTP_PASS`, `ADO_SMTP_FROM`, `ADO_NOTIFY_EMAILS`
   - Az automatikus küldés csak akkor indul, ha ellenőrzés talál új T/ javaslatot vagy a `notify_min_relevance` (alapból `12`) feletti új/frissült tételt. Az admin Beállítások ablakában: a **📨 Teszt értesítés küldése** elmenti a beállításokat és teszt üzenetet küld; a **📬 Összefoglaló küldése most** az éles összefoglalót küldi egy kattintással a legrelevánsabb friss tételekből (utolsó 90 nap, max. 12 tétel).
+  - **Modul szerinti címzés (2026-12):** a levél mindenkit csak a saját területéről értesít. A **Csoport** ablakban megadott e-mail címre megy a személyre szabott összefoglaló: Adóhoz rendelt kolléga → csak adós tételek, kontrollingos → csak kontrolling, admin → a bejelölt modulok (jellemzően mindkettő). A Beállításokban megadott **csapatpostafiók** minden modult megkap. A több modulhoz tartozó tétel minden érintett címzettnél megjelenik. A megjegyzés-értesítők is csak az érintett modul jogosultjaihoz mennek.
+  - **Megjelenés (2026-12):** a HTML levél a webes felület színvilágát használja – Adó = zöld, Kontrolling = kék/indigo, admin (mindkét modul) nézetben zöld→kék színátmenetes fejlécsáv, kártyás tétellistával, kiemelt állapotjelvényekkel (ÚJ T/ JAVASLAT / ÚJ / FRISSÜLT) és statisztika-blokkal. A szöveges (plain) alternatíva is tagolt marad.
 
 ---
 

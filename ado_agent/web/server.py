@@ -477,6 +477,7 @@ def create_app(
                 display_name=str(body.get("display_name", "")),
                 is_admin=bool(body.get("is_admin", False)),
                 allowed_modules=allowed_mods if isinstance(allowed_mods, list) else None,
+                email=str(body.get("email", "")),
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -488,10 +489,20 @@ def create_app(
         if auth_enabled and (not user or not user["is_admin"]):
             return jsonify({"error": "Admin jogosultság szükséges."}), 403
         body = request.get_json(silent=True) or {}
-        if "allowed_modules" not in body or not isinstance(body["allowed_modules"], list):
-            return jsonify({"error": "Az engedélyezett modulok listája kötelező."}), 400
+        has_mods = isinstance(body.get("allowed_modules"), list)
+        has_email = "email" in body
+        has_name = "display_name" in body
+        if not (has_mods or has_email or has_name):
+            return jsonify(
+                {"error": "Adj meg legalább egy módosítandó mezőt (allowed_modules, email, display_name)."}
+            ), 400
         try:
-            updated = db.update_user_modules(target_user_id, body["allowed_modules"])
+            updated = db.update_user(
+                target_user_id,
+                display_name=body.get("display_name") if has_name else None,
+                email=body.get("email") if has_email else None,
+                allowed_modules=body.get("allowed_modules") if has_mods else None,
+            )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         if updated is None:
@@ -734,7 +745,9 @@ def create_app(
         comment["can_delete"] = True
 
         try:
-            notify_comment(config, item_info, comment)
+            notify_comment(
+                config, item_info, comment, user_recipients=_notification_recipients()
+            )
         except Exception:
             pass
 
@@ -988,13 +1001,32 @@ def create_app(
             }
         )
 
+    def _notification_recipients() -> list[dict[str, Any]]:
+        """Értesítési címzettek a felhasználói adatbázisból (modul-szűrt címzéshez)."""
+        try:
+            users = db.list_users()
+        except Exception:
+            return []
+        out: list[dict[str, Any]] = []
+        for u in users:
+            email = (u.get("email") or "").strip()
+            if not email:
+                continue
+            mods = list(u.get("allowed_modules") or [])
+            if u.get("is_admin") and not mods:
+                mods = ["ado", "kontrolling"]
+            out.append({"email": email, "allowed_modules": mods})
+        return out
+
     @app.post("/api/notifications/test")
     def api_test_notification() -> tuple[Response, int]:
         user = get_current_user()
         if auth_enabled and (not user or not user["is_admin"]):
             return jsonify({"error": "Admin jogosultság szükséges a teszt értesítéshez."}), 403
         requester = (user["display_name"] or user["username"]) if user else "Helyi Admin"
-        res = send_test_notification(config, requester_name=requester)
+        res = send_test_notification(
+            config, requester_name=requester, user_recipients=_notification_recipients()
+        )
         status = 200 if res["sent"] else 400
         return jsonify(res), status
 
@@ -1015,7 +1047,13 @@ def create_app(
             limit=12,
         )
         requester = (user["display_name"] or user["username"]) if user else "Helyi Admin"
-        res = notify_digest_now(config, items, requester_name=requester)
+        res = notify_digest_now(
+            config,
+            items,
+            requester_name=requester,
+            user_recipients=_notification_recipients(),
+            days=days,
+        )
         status = 200 if res.get("sent") else 400
         return jsonify(res), status
 
