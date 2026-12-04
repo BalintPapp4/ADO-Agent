@@ -32,3 +32,6 @@ exports/
 data/
 .DS_Store
 Thumbs.db
+
+# E-mail előnézet (helyi generált HTML)
+mail_preview/
