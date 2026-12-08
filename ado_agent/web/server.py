@@ -11,9 +11,9 @@ import sys
 import threading
 import time
 import webbrowser
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from flask import Flask, Response, jsonify, redirect, render_template, request, session, url_for
 from waitress import create_server
@@ -917,6 +917,11 @@ def create_app(
             "notify_on_scan",
             "notify_on_comments",
             "notify_min_relevance",
+            "notify_eu_enabled",
+            "notify_eu_mode",
+            "notify_eu_min_relevance",
+            "notify_eu_max_per_mail",
+            "notify_max_emails_per_day",
             "smtp_host",
             "smtp_port",
             "smtp_user",
@@ -945,6 +950,33 @@ def create_app(
             if "notify_min_relevance" in notif_payload:
                 try:
                     config.notify_min_relevance = max(1, int(notif_payload["notify_min_relevance"]))
+                except (TypeError, ValueError):
+                    pass
+            if "notify_eu_enabled" in notif_payload:
+                config.notify_eu_enabled = bool(notif_payload["notify_eu_enabled"])
+            if "notify_eu_mode" in notif_payload:
+                mode = str(notif_payload["notify_eu_mode"] or "").strip().lower()
+                if mode in ("off", "summary", "full"):
+                    config.notify_eu_mode = mode
+            if "notify_eu_min_relevance" in notif_payload:
+                try:
+                    config.notify_eu_min_relevance = max(
+                        1, int(notif_payload["notify_eu_min_relevance"])
+                    )
+                except (TypeError, ValueError):
+                    pass
+            if "notify_eu_max_per_mail" in notif_payload:
+                try:
+                    config.notify_eu_max_per_mail = max(
+                        0, int(notif_payload["notify_eu_max_per_mail"])
+                    )
+                except (TypeError, ValueError):
+                    pass
+            if "notify_max_emails_per_day" in notif_payload:
+                try:
+                    config.notify_max_emails_per_day = max(
+                        0, int(notif_payload["notify_max_emails_per_day"])
+                    )
                 except (TypeError, ValueError):
                     pass
             if "smtp_host" in notif_payload:
@@ -1001,6 +1033,18 @@ def create_app(
             }
         )
 
+    def _today() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def _make_send_log() -> tuple[Callable[[int], int], Callable[[int], None]]:
+        """Napi e-mail kvóta (a Beállításokban állítható; 0 = korlátlan)."""
+        limit = int(config.notify_max_emails_per_day or 0)
+        day = _today()
+        return (
+            lambda count: db.try_reserve_email_slots(day, count, limit),
+            lambda count: db.release_email_slots(day, count),
+        )
+
     def _notification_recipients() -> list[dict[str, Any]]:
         """Értesítési címzettek a felhasználói adatbázisból (modul-szűrt címzéshez)."""
         try:
@@ -1047,12 +1091,15 @@ def create_app(
             limit=12,
         )
         requester = (user["display_name"] or user["username"]) if user else "Helyi Admin"
+        send_log, release_log = _make_send_log()
         res = notify_digest_now(
             config,
             items,
             requester_name=requester,
             user_recipients=_notification_recipients(),
             days=days,
+            send_log=send_log,
+            release_log=release_log,
         )
         status = 200 if res.get("sent") else 400
         return jsonify(res), status

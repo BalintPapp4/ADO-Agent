@@ -1231,3 +1231,33 @@ body.module-kontrolling .progress-fill {
   border: 1px solid var(--border);
   color: var(--muted);
 }
+
+/* Értesítések – EU / nemzetközi blokk + napi limit */
+.notif-eu-box {
+  margin: 12px 0 14px;
+  padding: 12px 14px;
+  border: 1px solid #fde68a;
+  border-left: 4px solid #d97706;
+  border-radius: 10px;
+  background: #fffbeb;
+}
+
+.notif-eu-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.notif-eu-box .notif-grid {
+  margin-bottom: 0;
+}
+
+.notif-eu-box select {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  background: #ffffff;
+  color: var(--text);
+}
