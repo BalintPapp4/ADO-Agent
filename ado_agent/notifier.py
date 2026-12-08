@@ -113,6 +113,52 @@ def _secondary_theme(it: LegislativeItem) -> dict[str, str]:
     return MODULE_THEMES[keys[0]]
 
 
+EU_ACCENT = "#b45309"
+EU_SOFT = "#fffbeb"
+EU_BORDER = "#fde68a"
+
+
+def _is_eu(it: LegislativeItem) -> bool:
+    """EU-s (nemzetközi) eredetű tétel-e."""
+    return (getattr(it, "jurisdiction", "") or "").strip().upper() == "EU"
+
+
+def split_eu_candidates(
+    items: list[LegislativeItem], eff: dict[str, Any]
+) -> tuple[list[LegislativeItem], list[LegislativeItem], int]:
+    """Magyar és EU-s jelöltek szétválasztása, egymástól független küszöbökkel.
+
+    Visszatérés: (magyar riasztások, kiválasztott EU tételek, rejtett EU tételek száma).
+    Az EU-blokk a Beállításokban külön kapcsolható és limitálható, hogy ne árassza el
+    a postafiókot.
+    """
+    hu_items = [x for x in items if not _is_eu(x)]
+    eu_items = [x for x in items if _is_eu(x)]
+    hu_alerts = select_alert_items(hu_items, min_relevance=int(eff.get("notify_min_relevance", 12)))
+
+    mode = str(eff.get("notify_eu_mode", "summary"))
+    if not eff.get("notify_eu_enabled", True) or mode == "off":
+        return hu_alerts, [], 0
+
+    eu_threshold = int(eff.get("notify_eu_min_relevance", 20))
+    eu_ranked = [
+        x
+        for x in eu_items
+        if (x.is_new or x.is_updated) and int(x.relevance_score) >= eu_threshold
+    ]
+    eu_ranked.sort(
+        key=lambda x: (
+            1 if (x.is_bill and x.is_new) else 0,
+            1 if x.is_new else 0,
+            int(x.relevance_score),
+        ),
+        reverse=True,
+    )
+    cap = int(eff.get("notify_eu_max_per_mail", 3) or 0)
+    chosen = eu_ranked[:cap] if cap > 0 else eu_ranked
+    return hu_alerts, chosen, max(0, len(eu_ranked) - len(chosen))
+
+
 def _filter_by_modules(
     items: list[LegislativeItem], modules: list[str] | tuple[str, ...] | None
 ) -> list[LegislativeItem]:
@@ -342,6 +388,58 @@ def _item_card(it: LegislativeItem) -> str:
     )
 
 
+def _eu_row(it: LegislativeItem) -> str:
+    ref = f" · {html.escape(it.document_ref)}" if it.document_ref else ""
+    return (
+        '<tr><td style="padding:7px 0;border-bottom:1px solid #fef3c7">'
+        f'<a href="{html.escape(it.url)}" style="font-family:{FONT_STACK};font-size:13px;'
+        f'font-weight:600;color:{INK};text-decoration:none;line-height:1.45">'
+        f"{html.escape(it.title)}</a>"
+        f'<span style="font-family:{FONT_STACK};font-size:11.5px;color:{MUTED}">'
+        f"{ref} · {int(it.relevance_score)} pont</span>"
+        "</td></tr>"
+    )
+
+
+def _eu_block(
+    eu_alerts: list[LegislativeItem], eu_hidden: int = 0, full_cards: bool = False
+) -> str:
+    """Rövid, leválasztott EU-blokk: szándékosan visszafogott, hogy ne nyomja a postafiókot."""
+    if not eu_alerts and not eu_hidden:
+        return ""
+    if full_cards:
+        body = "".join(_item_card(it) for it in eu_alerts)
+    else:
+        body = (
+            '<table width="100%" cellpadding="0" cellspacing="0" '
+            f'style="background:{EU_SOFT};border:1px solid {EU_BORDER};border-radius:8px">'
+            '<tr><td style="padding:10px 14px 4px 14px">'
+            f'<div style="font-family:{FONT_STACK};font-size:10.5px;font-weight:700;'
+            f'letter-spacing:.06em;color:{EU_ACCENT};text-transform:uppercase">'
+            "EU / nemzetközi javaslatok · tájékoztató</div></td></tr>"
+            '<tr><td style="padding:0 14px 12px 14px">'
+            '<table width="100%" cellpadding="0" cellspacing="0">'
+            + "".join(_eu_row(it) for it in eu_alerts)
+            + "</table></td></tr></table>"
+        )
+    more = (
+        f'<div style="font-family:{FONT_STACK};font-size:11.5px;color:{MUTED};'
+        f'padding:6px 2px 0 2px">… és további {eu_hidden} EU javaslat az alkalmazásban.</div>'
+        if eu_hidden
+        else ""
+    )
+    note = (
+        f'<div style="font-family:{FONT_STACK};font-size:11px;color:#a8a29e;'
+        f'padding:8px 2px 0 2px">Az EU-s javaslatok külön, visszafogott blokkban jelennek meg. '
+        "A Beállításokban kikapcsolhatók vagy teljes kártyára válthatók.</div>"
+    )
+    sep = (
+        f'<div style="font-family:{FONT_STACK};font-size:10.5px;font-weight:700;letter-spacing:.1em;'
+        f'color:#94a3b8;text-transform:uppercase;padding:20px 0 8px 2px">Nemzetközi kitekintés</div>'
+    )
+    return sep + body + more + note + '<div style="height:8px"></div>'
+
+
 def _email_shell(
     *,
     heading: str,
@@ -407,8 +505,15 @@ def _render_digest_body(
     subtitle: str = "",
     footer_note: str = "",
     footer_label: str = "automatikus összefoglaló",
+    eu_alerts: list[LegislativeItem] | None = None,
+    eu_hidden: int = 0,
+    eu_full_cards: bool = False,
 ) -> tuple[list[str], str, list[tuple[str, str]], list[dict[str, Any]]]:
-    """Közös szöveg/HTML/tény/extra-blokk építése az összefoglalóhoz."""
+    """Közös szöveg/HTML/tény/extra-blokk építése az összefoglalóhoz.
+
+    Az ``alerts`` a magyar (kiemelt) tételeket tartalmazza, az ``eu_alerts`` külön,
+    visszafogott blokkba kerül – így az EU-s javaslatok nem tolják el a lényeget.
+    """
     bills_count = sum(1 for x in alerts if x.is_bill and x.is_new)
     new_cnt = sum(1 for x in alerts if x.is_new)
     upd_cnt = sum(1 for x in alerts if x.is_updated)
@@ -450,20 +555,46 @@ def _render_digest_body(
             f"vár az alkalmazásban.</div>"
         )
 
-    theme = _theme_for(modules or (alerts[0].modules if alerts else None))
+    if eu_alerts:
+        text_lines.append("")
+        text_lines.append("— EU / nemzetközi javaslatok (tájékoztató) —")
+        for it in eu_alerts:
+            ref_str = f" ({it.document_ref})" if it.document_ref else ""
+            text_lines.append(
+                f"· {it.title}{ref_str} — {int(it.relevance_score)} pont\n  {it.url}"
+            )
+    if eu_hidden:
+        text_lines.append(f"… és további {eu_hidden} EU javaslat az alkalmazásban.")
+
+    theme = _theme_for(modules or (alerts[0].modules if alerts else (eu_alerts[0].modules if eu_alerts else None)))
     stats = (
         '<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:20px">'
         "<tr>"
         + _stat_tile("Kiemelt tétel", str(len(alerts)), theme["primary"], theme["soft"], theme["border"])
         + _stat_tile("Új T/ javaslat", str(bills_count), theme["primary"], theme["soft"], theme["border"])
         + _stat_tile("Új / frissült", f"{new_cnt} / {upd_cnt}", theme["primary"], theme["soft"], theme["border"])
+        + (
+            _stat_tile(
+                "EU javaslat",
+                f"{len(eu_alerts) + eu_hidden}",
+                EU_ACCENT,
+                EU_SOFT,
+                EU_BORDER,
+            )
+            if (eu_alerts or eu_hidden)
+            else ""
+        )
         + "</tr></table>"
     )
-    inner = stats + ('<table width="100%" cellpadding="0" cellspacing="0">' + "".join(cards) + "</table>")
+    inner = (
+        stats
+        + ('<table width="100%" cellpadding="0" cellspacing="0">' + "".join(cards) + "</table>")
+        + _eu_block(eu_alerts or [], eu_hidden, full_cards=eu_full_cards)
+    )
     html_body = _email_shell(
         heading=heading or subject,
         subtitle=subtitle or f"{len(alerts)} tétel érdemes a figyelmedre",
-        modules=modules or (alerts[0].modules if alerts else None),
+        modules=modules or (alerts[0].modules if alerts else (eu_alerts[0].modules if eu_alerts else None)),
         inner=inner,
         footer_note=footer_note,
         footer_label=footer_label,
@@ -473,6 +604,8 @@ def _render_digest_body(
         ("Új T/ javaslatok", str(bills_count)),
         ("Új / frissült", f"{new_cnt} / {upd_cnt}"),
     ]
+    if eu_alerts or eu_hidden:
+        facts.append(("EU javaslat (külön)", str(len(eu_alerts or []) + eu_hidden)))
     return text_lines, html_body, facts, extra_items
 
 
@@ -568,66 +701,100 @@ def _send_digest(
     transport: httpx.BaseTransport | None,
     smtp_factory: Callable[..., Any] | None,
     footer_label: str = "automatikus összefoglaló",
+    eu_alerts: list[LegislativeItem] | None = None,
+    eu_hidden: int = 0,
+    send_log: Callable[[int], int] | None = None,
+    release_log: Callable[[int], None] | None = None,
 ) -> dict[str, Any]:
-    """Egy összefoglaló kiküldése: webhook = teljes digest, SMTP = címzettenként modul-szűrve."""
+    """Egy összefoglaló kiküldése.
+
+    - Webhook (Teams/Slack): a teljes digest (magyar kiemeltek + EU blokk).
+    - SMTP: címzettenként modul-szűrve, az EU-s javaslatok külön, visszafogott blokkban.
+    - ``send_log``: atomikus napi kvóta-foglalás (címzettszám -> küldhető darabszám).
+    """
     channels: list[str] = []
     errors: list[str] = []
     sent_recipients: list[str] = []
+    eu_alerts = eu_alerts or []
+    eu_full = str(eff.get("notify_eu_mode", "summary")) == "full"
 
+    all_mods = [
+        m for m in ALL_MODULES if any(m in _theme_keys(it.modules) for it in [*alerts, *eu_alerts])
+    ] or ["ado"]
+    webhook_subject = f"{_module_brand(all_mods)} — {subject_base}"
     full_text, full_html, full_facts, full_extra = _render_digest_body(
         alerts,
-        subject_base,
-        modules=[m for m in ALL_MODULES if any(m in _theme_keys(it.modules) for it in alerts)],
+        webhook_subject,
+        modules=all_mods,
         subtitle=requester_note,
         footer_note="",
         footer_label=footer_label,
+        eu_alerts=eu_alerts,
+        eu_hidden=eu_hidden,
+        eu_full_cards=eu_full,
     )
-
-    all_mods = [m for m in ALL_MODULES if any(m in _theme_keys(it.modules) for it in alerts)]
     if _dispatch_webhook(
-        eff,
-        f"{_module_brand(all_mods)} — {subject_base}",
-        full_text,
-        full_facts,
-        full_extra,
-        all_mods,
-        transport,
-        errors,
+        eff, webhook_subject, full_text, full_facts, full_extra, all_mods, transport, errors
     ):
         channels.append("webhook")
 
     if _smtp_ready(eff):
         groups = _collect_smtp_targets(eff, user_recipients)
-        smtp_sent = False
+        sent_here: list[str] = []
+        # Először kiszámoljuk, mely modul-köröknek van egyáltalán küldenivalója
+        jobs: list[tuple[list[str], list[str], list[LegislativeItem], list[LegislativeItem]]] = []
         for mods, recipients in groups.items():
             scoped = _filter_by_modules(alerts, list(mods))
-            if not scoped:
+            scoped_eu = _filter_by_modules(eu_alerts, list(mods))
+            if not scoped and not scoped_eu:
                 continue
             mod_list = [m for m in ALL_MODULES if m in mods]
+            jobs.append((mod_list, list(recipients), scoped, scoped_eu))
+
+        # Napi e-mail kvóta: a kimenő LEVELEK számát korlátozza (nem a címzetteket)
+        if send_log is not None:
+            allowed = send_log(len(jobs)) if jobs else 0
+            if allowed < len(jobs):
+                jobs = jobs[: max(0, allowed)]
+
+        for mod_list, send_to, scoped, scoped_eu in jobs:
+            if not send_to:
+                continue
             brand = _module_brand(mod_list)
-            text_lines, html_body, facts, extra_items = _render_digest_body(
+            subject = f"{brand} — {subject_base}"
+            text_lines, html_body, _facts, _extra = _render_digest_body(
                 scoped,
-                f"{brand} — {subject_base}",
+                subject,
                 modules=mod_list,
                 subtitle=requester_note,
                 footer_note=_recipient_note(mod_list),
                 footer_label=footer_label,
+                eu_alerts=scoped_eu,
+                eu_hidden=eu_hidden if scoped_eu else 0,
+                eu_full_cards=eu_full,
             )
             try:
                 _send_smtp(
-                    recipients=recipients,
-                    subject=f"{brand} — {subject_base}",
-                    text_body=_plain_email(f"{brand} — {subject_base}", text_lines),
+                    recipients=send_to,
+                    subject=subject,
+                    text_body=_plain_email(subject, text_lines),
                     html_body=html_body,
                     smtp_factory=smtp_factory,
                     **_smtp_kwargs(eff),
                 )
-                smtp_sent = True
-                sent_recipients.extend(recipients)
+                sent_here.extend(send_to)
             except Exception as exc:  # pragma: no cover - SMTP hiba
                 errors.append(f"SMTP küldési hiba: {exc.__class__.__name__}")
-        if smtp_sent:
+                if release_log is not None:
+                    release_log(1)
+
+        if send_log is not None and release_log is not None:
+            unsent = len(jobs) - len(sent_here)
+            if unsent > 0:
+                release_log(max(0, unsent))
+        if sent_here:
             channels.append("smtp")
+            sent_recipients.extend(sent_here)
 
     return {
         "sent": bool(channels),
@@ -635,6 +802,8 @@ def _send_digest(
         "errors": errors,
         "matched_count": len(alerts),
         "recipients": sent_recipients,
+        "eu_count": len(eu_alerts),
+        "eu_hidden": eu_hidden,
     }
 
 
@@ -651,24 +820,50 @@ def notify_scan_digest(
     transport: httpx.BaseTransport | None = None,
     smtp_factory: Callable[..., Any] | None = None,
     user_recipients: list[dict[str, Any]] | None = None,
+    send_log: Callable[[int], int] | None = None,
+    release_log: Callable[[int], None] | None = None,
 ) -> dict[str, Any]:
-    """Ellenőrzés utáni magyar nyelvű összefoglaló értesítés küldése, ha engedélyezve van."""
-    eff = config.get_effective_notification_settings()
-    if not eff["notify_enabled"] or not eff["notify_on_scan"]:
-        return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
-    if not eff["webhook_url"] and not (
-        _smtp_ready(eff) and _collect_smtp_targets(eff, user_recipients)
-    ):
-        return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
+    """Ellenőrzés utáni magyar nyelvű összefoglaló értesítés küldése, ha engedélyezve van.
 
-    alerts = select_alert_items(items, min_relevance=eff["notify_min_relevance"])
+    Fontos: ha az ellenőrzés *csak EU-s* újdonságot talált (magyar kiemelt tétel nincs),
+    akkor NEM küld levelet – az EU-s javaslatok csak a már amúgy is kimenő összefoglaló
+    alján, külön blokkban jelennek meg. Így nem árasztják el a postafiókot.
+    """
+    eff = config.get_effective_notification_settings()
+    alerts, eu_alerts, eu_hidden = split_eu_candidates(items, eff)
+
+    def _quiet(reason: str = "") -> dict[str, Any]:
+        return {
+            "sent": False,
+            "channels": [],
+            "errors": [],
+            "matched_count": 0,
+            "eu_count": len(eu_alerts),
+            "eu_hidden": eu_hidden,
+            "skipped_reason": reason,
+        }
+
+    if not eff["notify_enabled"] or not eff["notify_on_scan"]:
+        return _quiet("kikapcsolva")
+    if not eff["webhook_url"] and not _smtp_ready(eff):
+        return _quiet("nincs-csatorna")
+
     if not alerts:
-        return {"sent": False, "channels": [], "errors": [], "matched_count": 0}
+        # Csak EU-s újdonság volt -> csendben maradunk (nincs "EU-only" levél).
+        return {
+            "sent": False,
+            "channels": [],
+            "errors": [],
+            "matched_count": 0,
+            "eu_count": len(eu_alerts),
+            "eu_hidden": eu_hidden,
+            "skipped_reason": "csak-eu" if (eu_alerts or eu_hidden) else "",
+        }
 
     new_cnt = sum(1 for x in alerts if x.is_new)
     upd_cnt = sum(1 for x in alerts if x.is_updated)
     subject_base = f"{len(alerts)} kiemelt változás ({new_cnt} új, {upd_cnt} frissült)"
-    return _send_digest(
+    res = _send_digest(
         eff=eff,
         alerts=alerts,
         subject_base=subject_base,
@@ -677,7 +872,12 @@ def notify_scan_digest(
         transport=transport,
         smtp_factory=smtp_factory,
         footer_label="automatikus összefoglaló",
+        eu_alerts=eu_alerts,
+        eu_hidden=eu_hidden,
+        send_log=send_log,
+        release_log=release_log,
     )
+    return res
 
 
 def notify_digest_now(
@@ -688,6 +888,8 @@ def notify_digest_now(
     requester_name: str = "",
     user_recipients: list[dict[str, Any]] | None = None,
     days: int = 90,
+    send_log: Callable[[int], int] | None = None,
+    release_log: Callable[[int], None] | None = None,
 ) -> dict[str, Any]:
     """Kézi összefoglaló küldése az éles digest formátumában (admin gomb a Beállításokból).
 
@@ -712,7 +914,7 @@ def notify_digest_now(
             "message": msg,
         }
 
-    chosen = sorted(
+    chosen_all = sorted(
         items,
         key=lambda x: (
             1 if (x.is_bill and x.is_new) else 0,
@@ -720,8 +922,17 @@ def notify_digest_now(
             int(x.relevance_score or 0),
         ),
         reverse=True,
-    )[:12]
-    if not chosen:
+    )
+    # Az EU-s tételek külön blokkba kerülnek, hogy ne tolják el a magyar kiemelteket
+    chosen = [x for x in chosen_all if not _is_eu(x)][:12]
+    eu_cap = int(eff.get("notify_eu_max_per_mail", 3) or 0)
+    eu_chosen_all = [x for x in chosen_all if _is_eu(x)]
+    if not eff.get("notify_eu_enabled", True) or str(eff.get("notify_eu_mode")) == "off":
+        eu_chosen, eu_hidden = [], 0
+    else:
+        eu_chosen = eu_chosen_all[:eu_cap] if eu_cap > 0 else eu_chosen_all
+        eu_hidden = max(0, len(eu_chosen_all) - len(eu_chosen))
+    if not chosen and not eu_chosen:
         return {
             "sent": False,
             "channels": [],
@@ -731,7 +942,10 @@ def notify_digest_now(
         }
 
     who = (requester_name or "Admin").strip() or "Admin"
-    subject_base = f"{len(chosen)} kiemelt tétel (kézi összefoglaló, {who})"
+    if chosen:
+        subject_base = f"{len(chosen)} kiemelt tétel (kézi összefoglaló, {who})"
+    else:
+        subject_base = f"csak EU javaslat (kézi összefoglaló, {who})"
     res = _send_digest(
         eff=eff,
         alerts=chosen,
@@ -741,6 +955,10 @@ def notify_digest_now(
         transport=transport,
         smtp_factory=smtp_factory,
         footer_label="kézi összefoglaló",
+        eu_alerts=eu_chosen,
+        eu_hidden=eu_hidden,
+        send_log=send_log,
+        release_log=release_log,
     )
     if res["sent"] and not res["errors"]:
         res["message"] = (

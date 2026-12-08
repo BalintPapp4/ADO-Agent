@@ -84,6 +84,11 @@
     chkNotifyOnComments: document.getElementById("chk-notify-on-comments"),
     inpNotifyWebhook: document.getElementById("inp-notify-webhook"),
     inpNotifyMinRel: document.getElementById("inp-notify-min-rel"),
+    inpNotifyMaxPerDay: document.getElementById("inp-notify-max-per-day"),
+    chkNotifyEuEnabled: document.getElementById("chk-notify-eu-enabled"),
+    selNotifyEuMode: document.getElementById("sel-notify-eu-mode"),
+    inpNotifyEuMinRel: document.getElementById("inp-notify-eu-min-rel"),
+    inpNotifyEuMax: document.getElementById("inp-notify-eu-max"),
     inpSmtpHost: document.getElementById("inp-smtp-host"),
     inpSmtpPort: document.getElementById("inp-smtp-port"),
     inpSmtpUser: document.getElementById("inp-smtp-user"),
@@ -937,6 +942,11 @@
     els.chkNotifyOnScan.checked = notif.notify_on_scan !== false;
     els.chkNotifyOnComments.checked = Boolean(notif.notify_on_comments);
     els.inpNotifyMinRel.value = String(notif.notify_min_relevance || 12);
+    if (els.inpNotifyMaxPerDay) els.inpNotifyMaxPerDay.value = String(notif.notify_max_emails_per_day || 0);
+    if (els.chkNotifyEuEnabled) els.chkNotifyEuEnabled.checked = notif.notify_eu_enabled !== false;
+    if (els.selNotifyEuMode) els.selNotifyEuMode.value = notif.notify_eu_mode || "summary";
+    if (els.inpNotifyEuMinRel) els.inpNotifyEuMinRel.value = String(notif.notify_eu_min_relevance || 20);
+    if (els.inpNotifyEuMax) els.inpNotifyEuMax.value = String(notif.notify_eu_max_per_mail ?? 3);
     els.inpNotifyWebhook.value = "";
     els.inpNotifyWebhook.placeholder = notif.has_webhook
       ? `Mentve (${notif.webhook_preview || "***"}) — írj be újat a cseréhez`
@@ -1026,6 +1036,11 @@
         notify_on_scan: Boolean(els.chkNotifyOnScan.checked),
         notify_on_comments: Boolean(els.chkNotifyOnComments.checked),
         notify_min_relevance: Number(els.inpNotifyMinRel.value || 12),
+        notify_max_emails_per_day: Number(els.inpNotifyMaxPerDay ? els.inpNotifyMaxPerDay.value || 0 : 0),
+        notify_eu_enabled: els.chkNotifyEuEnabled ? Boolean(els.chkNotifyEuEnabled.checked) : true,
+        notify_eu_mode: els.selNotifyEuMode ? els.selNotifyEuMode.value : "summary",
+        notify_eu_min_relevance: Number(els.inpNotifyEuMinRel ? els.inpNotifyEuMinRel.value || 20 : 20),
+        notify_eu_max_per_mail: Number(els.inpNotifyEuMax ? els.inpNotifyEuMax.value || 0 : 3),
         smtp_host: els.inpSmtpHost.value.trim(),
         smtp_port: Number(els.inpSmtpPort.value || 587),
         smtp_user: els.inpSmtpUser.value.trim(),

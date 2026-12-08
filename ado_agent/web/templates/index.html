@@ -303,6 +303,40 @@
               <span class="small muted">Minimum relevancia pontszám (egyéb tételekhez)</span>
               <input id="inp-notify-min-rel" type="number" min="1" max="100" value="12">
             </label>
+            <label>
+              <span class="small muted">Max. e-mail / nap (összes címzett, 0 = korlátlan)</span>
+              <input id="inp-notify-max-per-day" type="number" min="0" max="200" value="0">
+            </label>
+          </div>
+
+          <div class="notif-eu-box">
+            <div class="notif-eu-head">
+              <label class="toggle-chip">
+                <input type="checkbox" id="chk-notify-eu-enabled" checked> 🇪🇺 EU / nemzetközi javaslatok külön kezelése
+              </label>
+            </div>
+            <p class="small muted" style="margin:4px 0 8px">
+              Az EU-s javaslatok <strong>soha nem generálnak önálló levelet</strong> – csak a már amúgy is
+              kimenő összefoglaló alján, külön, visszafogott blokkban jelennek meg.
+            </p>
+            <div class="notif-grid">
+              <label>
+                <span class="small muted">EU megjelenítés</span>
+                <select id="sel-notify-eu-mode">
+                  <option value="off">Ne jelenjen meg</option>
+                  <option value="summary" selected>Rövid blokk (ajánlott)</option>
+                  <option value="full">Teljes kártya</option>
+                </select>
+              </label>
+              <label>
+                <span class="small muted">EU minimum relevancia</span>
+                <input id="inp-notify-eu-min-rel" type="number" min="1" max="100" value="20">
+              </label>
+              <label>
+                <span class="small muted">Max. EU tétel / levél (0 = mind)</span>
+                <input id="inp-notify-eu-max" type="number" min="0" max="50" value="3">
+              </label>
+            </div>
           </div>
 
           <div class="notif-grid">

@@ -242,6 +242,17 @@ class Database:
 
                 CREATE INDEX IF NOT EXISTS idx_uis_user ON user_item_states(user_id);
 
+                CREATE TABLE IF NOT EXISTS notification_email_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sent_on TEXT NOT NULL,
+                    sent_at TEXT NOT NULL,
+                    recipients INTEGER NOT NULL DEFAULT 0,
+                    item_count INTEGER NOT NULL DEFAULT 0,
+                    kind TEXT NOT NULL DEFAULT 'digest'
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_notif_log_day ON notification_email_log(sent_on);
+
                 CREATE TABLE IF NOT EXISTS item_comments (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     item_key TEXT NOT NULL,
@@ -300,6 +311,57 @@ class Database:
                 conn.execute(
                     "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''"
                 )
+
+    # ---------------- Értesítési napló / napi limit ----------------
+
+    def emails_sent_on(self, day: str) -> int:
+        """Hány értesítő LEVÉL ment ki az adott napon (nem címzetszám)."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(recipients), 0) AS total FROM notification_email_log WHERE sent_on = ?",
+                (day,),
+            ).fetchone()
+            return int(row["total"] or 0) if row else 0
+
+    def try_reserve_email_slots(self, day: str, count: int, daily_limit: int) -> int:
+        """Atomikusan lefoglal legfeljebb `count` kimenő levelet, a napi limit szerint.
+
+        A ``recipients`` oszlop itt a kimenő levelek darabszámát jelöli (egy levél = egy
+        címzett-csoport). Visszaadja a ténylegesen lefoglalt darabszámot;
+        ``daily_limit <= 0`` esetén korlátlan, de naplózza a küldést.
+        """
+        want = max(0, int(count))
+        if want == 0:
+            return 0
+        now = utc_now_iso()
+        with self._lock, self._connect() as conn:
+            used = 0
+            row = conn.execute(
+                "SELECT COALESCE(SUM(recipients), 0) AS total FROM notification_email_log WHERE sent_on = ?",
+                (day,),
+            ).fetchone()
+            if row:
+                used = int(row["total"] or 0)
+            allowed = want if daily_limit <= 0 else min(want, max(0, int(daily_limit) - used))
+            if allowed > 0:
+                conn.execute(
+                    "INSERT INTO notification_email_log (sent_on, sent_at, recipients, item_count, kind) "
+                    "VALUES (?, ?, ?, ?, 'digest')",
+                    (day, now, allowed, 0),
+                )
+            return allowed
+
+    def release_email_slots(self, day: str, count: int) -> None:
+        """Sikertelen küldés esetén a lefoglalt helyek visszaadása."""
+        n = max(0, int(count))
+        if n <= 0:
+            return
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "DELETE FROM notification_email_log WHERE id IN ("
+                "SELECT id FROM notification_email_log WHERE sent_on = ? ORDER BY id DESC LIMIT ?)",
+                (day, n),
+            )
 
     # ---------------- Felhasználók ----------------
 

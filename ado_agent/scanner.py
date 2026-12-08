@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable
 
@@ -197,7 +198,15 @@ class TaxScanner:
                 for u in self.db.list_users()
                 if (u.get("email") or "").strip()
             ]
-            notify_scan_digest(self.config, all_items, user_recipients=recipients)
+            limit = int(self.config.notify_max_emails_per_day or 0)
+            day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            notify_scan_digest(
+                self.config,
+                all_items,
+                user_recipients=recipients,
+                send_log=lambda count: self.db.try_reserve_email_slots(day, count, limit),
+                release_log=lambda count: self.db.release_email_slots(day, count),
+            )
         except Exception:
             pass
 

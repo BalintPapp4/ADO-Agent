@@ -297,6 +297,13 @@ class AppConfig:
     notify_on_scan: bool = True
     notify_on_comments: bool = False
     notify_min_relevance: int = 12
+    # EU-s (nemzetközi) javaslatok kezelése az összefoglalókban
+    notify_eu_enabled: bool = True
+    notify_eu_mode: str = "summary"  # kikapcsolva: nincs | summary: rövid blokk | full: teljes kártya
+    notify_eu_min_relevance: int = 20
+    notify_eu_max_per_mail: int = 3
+    # Napi e-mail limit (globálisan, minden címzettet összesen számolva)
+    notify_max_emails_per_day: int = 0  # 0 = korlátlan
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
@@ -355,6 +362,15 @@ class AppConfig:
             "notify_on_scan": bool(self.notify_on_scan),
             "notify_on_comments": bool(self.notify_on_comments),
             "notify_min_relevance": max(1, int(self.notify_min_relevance or 12)),
+            "notify_eu_enabled": bool(self.notify_eu_enabled),
+            "notify_eu_mode": self.notify_eu_mode if self.notify_eu_mode in (
+                "off",
+                "summary",
+                "full",
+            ) else "summary",
+            "notify_eu_min_relevance": max(1, int(self.notify_eu_min_relevance or 20)),
+            "notify_eu_max_per_mail": max(0, int(self.notify_eu_max_per_mail if self.notify_eu_max_per_mail is not None else 3)),
+            "notify_max_emails_per_day": max(0, int(self.notify_max_emails_per_day or 0)),
             "smtp_host": smtp_host,
             "smtp_port": int(smtp_port or 587),
             "smtp_user": smtp_user,
@@ -376,6 +392,11 @@ class AppConfig:
             "notify_on_scan": eff["notify_on_scan"],
             "notify_on_comments": eff["notify_on_comments"],
             "notify_min_relevance": eff["notify_min_relevance"],
+            "notify_eu_enabled": eff["notify_eu_enabled"],
+            "notify_eu_mode": eff["notify_eu_mode"],
+            "notify_eu_min_relevance": eff["notify_eu_min_relevance"],
+            "notify_eu_max_per_mail": eff["notify_eu_max_per_mail"],
+            "notify_max_emails_per_day": eff["notify_max_emails_per_day"],
             "smtp_host": eff["smtp_host"],
             "smtp_port": eff["smtp_port"],
             "smtp_user": eff["smtp_user"],
@@ -398,6 +419,11 @@ class AppConfig:
             "notify_on_scan": self.notify_on_scan,
             "notify_on_comments": self.notify_on_comments,
             "notify_min_relevance": self.notify_min_relevance,
+            "notify_eu_enabled": self.notify_eu_enabled,
+            "notify_eu_mode": self.notify_eu_mode,
+            "notify_eu_min_relevance": self.notify_eu_min_relevance,
+            "notify_eu_max_per_mail": self.notify_eu_max_per_mail,
+            "notify_max_emails_per_day": self.notify_max_emails_per_day,
             "smtp_host": self.smtp_host,
             "smtp_port": self.smtp_port,
             "smtp_user": self.smtp_user,
@@ -490,6 +516,12 @@ class AppConfig:
                 cfg.notify_on_scan = bool(raw.get("notify_on_scan", True))
                 cfg.notify_on_comments = bool(raw.get("notify_on_comments", False))
                 cfg.notify_min_relevance = max(1, int(raw.get("notify_min_relevance", 12) or 12))
+                cfg.notify_eu_enabled = bool(raw.get("notify_eu_enabled", True))
+                eu_mode = str(raw.get("notify_eu_mode", "summary") or "summary").strip().lower()
+                cfg.notify_eu_mode = eu_mode if eu_mode in ("off", "summary", "full") else "summary"
+                cfg.notify_eu_min_relevance = max(1, int(raw.get("notify_eu_min_relevance", 20) or 20))
+                cfg.notify_eu_max_per_mail = max(0, int(raw.get("notify_eu_max_per_mail", 3) or 3))
+                cfg.notify_max_emails_per_day = max(0, int(raw.get("notify_max_emails_per_day", 0) or 0))
                 cfg.smtp_host = str(raw.get("smtp_host", "") or "").strip()
                 cfg.smtp_port = int(raw.get("smtp_port", 587) or 587)
                 cfg.smtp_user = str(raw.get("smtp_user", "") or "").strip()
