@@ -13,7 +13,7 @@ from .fetcher import HttpFetcher
 from .models import LegislativeItem, ScanSummary, SourceConfig, SourceScanResult
 from .notifier import notify_scan_digest
 from .sources.registry import build_adapter
-from .storage import Database, utc_now_iso
+from .storage import Database, compute_dedup_key, utc_now_iso
 
 ProgressCallback = Callable[[str, int, int], None]
 
@@ -172,6 +172,20 @@ class TaxScanner:
         now = utc_now_iso()
         total_new = 0
         total_updated = 0
+
+        # Tükrök / ismétlődő URL-ek kiszűrése: ugyanaz a jogszabály egy forráson belül
+        # csak egyszer számítson (pl. az njt.hu és az njt.jog.gov.hu ugyanazt adja).
+        seen_dedup: set[str] = set()
+        deduped_all: list[LegislativeItem] = []
+        for it in all_items:
+            key = compute_dedup_key(
+                it.title, it.document_ref, it.summary, it.source_id, it.url
+            )
+            if key in seen_dedup:
+                continue
+            seen_dedup.add(key)
+            deduped_all.append(it)
+        all_items = deduped_all
         for src_res in source_results:
             src_items = per_source_items.get(src_res.source_id, [])
             if src_items:
@@ -191,6 +205,11 @@ class TaxScanner:
         )
         promoted = self.db.sync_effective_transitions()
         total_updated += promoted
+
+        try:
+            self.db.purge_old_items(int(getattr(self.config, "retention_days", 0) or 0))
+        except Exception:
+            pass
 
         try:
             recipients = [

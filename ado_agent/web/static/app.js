@@ -78,6 +78,8 @@
     customKwTags: document.getElementById("custom-kw-tags"),
     chkRescanAfterKw: document.getElementById("chk-rescan-after-kw"),
     autoScanSelect: document.getElementById("auto-scan-select"),
+    retentionSelect: document.getElementById("retention-select"),
+    btnCompactItems: document.getElementById("btn-compact-items"),
     settingsNotificationsSection: document.getElementById("settings-notifications-section"),
     chkNotifyEnabled: document.getElementById("chk-notify-enabled"),
     chkNotifyOnScan: document.getElementById("chk-notify-on-scan"),
@@ -930,6 +932,7 @@
     const data = state.data || {};
     state.draftKeywords = [...(data.custom_keywords || [])];
     els.autoScanSelect.value = String(data.auto_scan_interval_minutes || 0);
+    if (els.retentionSelect) els.retentionSelect.value = String(data.retention_days || 0);
     renderBuiltinCats(data.categories || []);
     renderDraftKeywords();
     populateNotificationFields(data.notifications);
@@ -1028,6 +1031,7 @@
       module: state.module,
       custom_keywords: state.draftKeywords,
       auto_scan_interval_minutes: Number(els.autoScanSelect.value || 0),
+      ...(els.retentionSelect ? { retention_days: Number(els.retentionSelect.value || 0) } : {}),
       rescan: shouldRescan,
     };
     if (isAdminUser && els.chkNotifyEnabled) {
@@ -1053,6 +1057,24 @@
       if (sp) payload.notifications.smtp_pass = sp;
     }
     return payload;
+  }
+
+  if (els.btnCompactItems) {
+    els.btnCompactItems.addEventListener("click", async () => {
+      els.btnCompactItems.disabled = true;
+      try {
+        const res = await fetch("/api/maintenance/compact", { method: "POST" });
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
+        const data = await res.json();
+        showToast(data.message || data.error || "Kész.");
+        await fetchState();
+      } finally {
+        els.btnCompactItems.disabled = false;
+      }
+    });
   }
 
   els.btnSaveSettings.addEventListener("click", async () => {

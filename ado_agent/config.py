@@ -291,6 +291,7 @@ class AppConfig:
     request_timeout_sec: int = 20
     max_workers: int = 5
     auto_scan_interval_minutes: int = 0  # 0 = kikapcsolva
+    retention_days: int = 0  # ennyi nap után törlődnek a nem kiemelt, régi tételek (0 = soha)
     verify_ssl: bool = True
     notify_enabled: bool = False
     notify_webhook_url: str = ""
@@ -413,6 +414,7 @@ class AppConfig:
             "request_timeout_sec": self.request_timeout_sec,
             "max_workers": self.max_workers,
             "auto_scan_interval_minutes": self.auto_scan_interval_minutes,
+            "retention_days": self.retention_days,
             "verify_ssl": self.verify_ssl,
             "notify_enabled": self.notify_enabled,
             "notify_webhook_url": self.notify_webhook_url,
@@ -510,6 +512,7 @@ class AppConfig:
                 cfg.request_timeout_sec = int(raw.get("request_timeout_sec", 20))
                 cfg.max_workers = int(raw.get("max_workers", 5))
                 cfg.auto_scan_interval_minutes = int(raw.get("auto_scan_interval_minutes", 0))
+                cfg.retention_days = max(0, int(raw.get("retention_days", 0) or 0))
                 cfg.verify_ssl = bool(raw.get("verify_ssl", True))
                 cfg.notify_enabled = bool(raw.get("notify_enabled", False))
                 cfg.notify_webhook_url = str(raw.get("notify_webhook_url", "") or "").strip()
