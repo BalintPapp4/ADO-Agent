@@ -95,7 +95,10 @@
     <!-- KPI Kártyák -->
     <section class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label">{{ 'Összes kontrolling találat' if active_module == 'kontrolling' else 'Összes adózási találat' }}</div>
+        <div class="kpi-label">
+          {{ 'Összes kontrolling találat' if active_module == 'kontrolling' else 'Összes adózási találat' }}
+          <span class="kpi-help" title="A tárban jelenleg őrzött egyedi tételek száma. Ugyanaz a jogszabály több forrásból/URL-en egyszer számít. A megőrzési idő lejártával csökkenhet.">ⓘ</span>
+        </div>
         <div class="kpi-value" id="kpi-total">0</div>
         <div class="kpi-sub" id="kpi-jurisdiction">HU: 0 • EU: 0</div>
       </div>
@@ -275,6 +278,29 @@
             <option value="720">12 óránként</option>
             <option value="1440">Naponta (24 óránként)</option>
           </select>
+        </div>
+
+        <div class="schedule-row">
+          <label for="retention-select" title="A megőrzési idő után a régi, nem kiemelt tételek törlődnek – így az „Összes találat” szám nem hízik a végtelenségig.">Megőrzési idő:</label>
+          <select id="retention-select">
+            <option value="0">Korlátlan (soha ne töröljön)</option>
+            <option value="90">90 nap</option>
+            <option value="180">180 nap</option>
+            <option value="365">1 év</option>
+            <option value="730">2 év</option>
+          </select>
+        </div>
+        <p class="small muted" style="margin:2px 0 0">
+          A megőrzési idő után a régi tételek törlődnek – a <strong>könyvjelzőzettek</strong> és a
+          <strong>megjegyzésesek</strong> mindig megmaradnak. Üresen (Korlátlan) semmi nem törlődik.
+        </p>
+
+        <div class="schedule-row">
+          <button id="btn-compact-items" class="btn btn-ghost btn-sm" type="button"
+                  title="Az azonos jogszabály többszöri (tükör/URL-változás miatti) előfordulásait vonja össze.">
+            🧹 Duplikátumok összevonása
+          </button>
+          <span class="muted small">Az „Összes találat” szám így tisztul meg (lefelé is mehet).</span>
         </div>
 
         <div id="settings-notifications-section" class="{% if auth_enabled and (not current_user or not current_user.is_admin) %}hidden{% endif %}">

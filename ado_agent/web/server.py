@@ -252,6 +252,12 @@ def create_app(
     if auth_enabled:
         db.ensure_users_from_env(os.environ.get("ADO_USERS", ""))
 
+    # Induláskor a korábbi duplikátumok összevonása (a találatszám ne hízzon)
+    try:
+        db.merge_duplicate_items()
+    except Exception:
+        pass
+
     # Induláskor a meglévő DB elemek szinkronizálása mindkét modul osztályozójával
     try:
         db.reclassify_items(
@@ -646,6 +652,7 @@ def create_app(
                 "all_sources": [s.to_dict() for s in config.sources],
                 "custom_keywords": config.get_keywords_for_module(mod),
                 "auto_scan_interval_minutes": config.auto_scan_interval_minutes,
+                "retention_days": config.retention_days,
                 "notifications": config.get_masked_notification_settings() if is_admin else None,
                 "items": serialized_items,
             }
@@ -909,6 +916,12 @@ def create_app(
             except (TypeError, ValueError):
                 pass
 
+        if "retention_days" in body:
+            try:
+                config.retention_days = max(0, int(body["retention_days"]))
+            except (TypeError, ValueError):
+                pass
+
         notif_payload = body.get("notifications") if isinstance(body.get("notifications"), dict) else body
         notif_keys = {
             "notify_enabled",
@@ -1073,6 +1086,28 @@ def create_app(
         )
         status = 200 if res["sent"] else 400
         return jsonify(res), status
+
+    @app.post("/api/maintenance/compact")
+    def api_compact_items() -> tuple[Response, int]:
+        user = get_current_user()
+        if auth_enabled and (not user or not user["is_admin"]):
+            return jsonify({"error": "Admin jogosultság szükséges."}), 403
+        before = db.get_stats()["total"]
+        merged = db.merge_duplicate_items()
+        after = db.get_stats()["total"]
+        return jsonify(
+            {
+                "ok": True,
+                "merged": merged,
+                "before": before,
+                "after": after,
+                "message": (
+                    f"{merged} duplikátum összevonva ({before} → {after} egyedi tétel)."
+                    if merged
+                    else "Nem találtam duplikátumot – minden tétel egyedi."
+                ),
+            }
+        ), 200
 
     @app.post("/api/notifications/digest-now")
     def api_digest_now() -> tuple[Response, int]:

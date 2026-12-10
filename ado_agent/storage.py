@@ -141,6 +141,45 @@ def _item_window_date(published_at: str | None, last_seen_at: str | None, first_
     )
 
 
+def compute_dedup_key(
+    title: str,
+    document_ref: str = "",
+    summary: str = "",
+    source_id: str = "",
+    url: str = "",
+) -> str:
+    """Tartalom-alapú azonosító a duplikációk kiszűrésére (forráson belül).
+
+    Egy forrás ugyanazt a jogszabályt gyakran több URL-en hozza (lapozás/tracking
+    paraméter, átlinkelés). A cím + hivatkozás (+ rövid szöveg) alapján képzett kulcs
+    felismeri, hogy ugyanarról a tételről van szó, így nem növeli a találatok számát.
+
+    Óvatosan konzervatív: ha van megkülönböztető jel (document_ref vagy legalább 3 szavas
+    cím), azokat használja; a puszta cím önmagában nem von össze két különböző tételt.
+    A forrás azonosító is része a kulcsnak, hogy két különböző forrás (pl. njt és
+    netjogtar tükör) saját tételként maradjon meg.
+    """
+
+    def _norm(text: str) -> str:
+        return strip_accents(normalize_whitespace(text)).lower()
+
+    title_n = _norm(title)
+    ref = _norm(document_ref)
+    src = _norm(source_id)
+    words = [w for w in title_n.split(" ") if len(w) > 1]
+
+    parts = [src, title_n]
+    if ref:
+        parts.append(f"ref:{ref}")
+    elif len(words) >= 3:
+        # elég megkülönböztető a cím; a rövid szöveg első része biztosíték a téves összevonás ellen
+        parts.append(f"sum:{_norm(summary)[:160]}")
+    else:
+        # túl általános cím (pl. "Hírek"): URL-lel együtt, hogy ne olvadjanak össze
+        parts.append(f"url:{_norm(url)}")
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
+
+
 class Database:
     """Szálbiztos SQLite adattár a jogszabály-találatokhoz, felhasználókhoz és megjegyzésekhez."""
 
@@ -189,6 +228,7 @@ class Database:
                     category_names_json TEXT NOT NULL DEFAULT '[]',
                     matched_keywords_json TEXT NOT NULL DEFAULT '[]',
                     content_hash TEXT NOT NULL DEFAULT '',
+                    dedup_key TEXT NOT NULL DEFAULT '',
                     first_seen_at TEXT NOT NULL,
                     last_seen_at TEXT NOT NULL,
                     is_new INTEGER NOT NULL DEFAULT 1,
@@ -294,6 +334,11 @@ class Database:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_eff_date ON items(effective_date)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_items_modules ON items(modules_json)")
 
+            if "dedup_key" not in cols:
+                conn.execute("ALTER TABLE items ADD COLUMN dedup_key TEXT NOT NULL DEFAULT ''")
+                self._backfill_dedup_keys(conn)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_items_dedup ON items(dedup_key)")
+
             user_cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(users)").fetchall()
@@ -311,6 +356,91 @@ class Database:
                 conn.execute(
                     "ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''"
                 )
+
+    def _backfill_dedup_keys(self, conn: sqlite3.Connection) -> int:
+        """Meglévő sorok dedup kulcsának pótlása (migráció után, egyszer fut)."""
+        rows = conn.execute(
+            "SELECT item_key, title, document_ref, summary, source_id, url FROM items "
+            "WHERE dedup_key = ''"
+        ).fetchall()
+        for row in rows:
+            conn.execute(
+                "UPDATE items SET dedup_key = ? WHERE item_key = ?",
+                (
+                    compute_dedup_key(
+                        row["title"],
+                        row["document_ref"] or "",
+                        row["summary"] or "",
+                        row["source_id"],
+                        row["url"] or "",
+                    ),
+                    row["item_key"],
+                ),
+            )
+        return len(rows)
+
+    def merge_duplicate_items(self) -> int:
+        """Korábbi, URL-változás miatt létrejött duplikátumok összevonása.
+
+        Az azonos dedup kulcsú sorok közül a legrégebbit (elsőként látottat) tartja meg,
+        a többit törli. A megmaradó tétel megkapja a legfrissebb címet/URL-t és a
+        legmagasabb relevanciát, hogy semmi ne vesszen el.
+        """
+        merged = 0
+        with self._lock, self._connect() as conn:
+            groups = conn.execute(
+                "SELECT dedup_key, source_id, COUNT(*) AS cnt FROM items "
+                "WHERE dedup_key != '' GROUP BY dedup_key, source_id HAVING cnt > 1"
+            ).fetchall()
+            for g in groups:
+                rows = conn.execute(
+                    "SELECT * FROM items WHERE dedup_key = ? ORDER BY first_seen_at ASC, item_key ASC",
+                    (g["dedup_key"],),
+                ).fetchall()
+                if len(rows) < 2:
+                    continue
+                keep = rows[0]
+                best = max(rows, key=lambda r: (r["relevance_score"] or 0, r["last_seen_at"] or ""))
+                conn.execute(
+                    """UPDATE items SET title = ?, url = ?, summary = ?, document_ref = ?,
+                           relevance_score = ?, is_bill = ?, published_at = ?, last_seen_at = ?,
+                           status_label = ?, categories_json = ?, category_names_json = ?,
+                           matched_keywords_json = ?, modules_json = ?
+                       WHERE item_key = ?""",
+                    (
+                        best["title"],
+                        best["url"],
+                        best["summary"],
+                        best["document_ref"],
+                        max((r["relevance_score"] or 0) for r in rows),
+                        best["is_bill"],
+                        best["published_at"],
+                        max((r["last_seen_at"] or "") for r in rows),
+                        best["status_label"],
+                        best["categories_json"],
+                        best["category_names_json"],
+                        best["matched_keywords_json"],
+                        best["modules_json"],
+                        keep["item_key"],
+                    ),
+                )
+                for dup in rows[1:]:
+                    # a duplikátum felhasználói állapotai (olvasott/könyvjelző/megjegyzés) átörökítése
+                    conn.execute(
+                        """INSERT OR IGNORE INTO user_item_states
+                               (user_id, item_key, is_read, is_bookmarked, updated_at)
+                           SELECT user_id, ?, is_read, is_bookmarked, updated_at
+                           FROM user_item_states WHERE item_key = ?""",
+                        (keep["item_key"], dup["item_key"]),
+                    )
+                    conn.execute(
+                        "UPDATE item_comments SET item_key = ? WHERE item_key = ?",
+                        (keep["item_key"], dup["item_key"]),
+                    )
+                    conn.execute("DELETE FROM user_item_states WHERE item_key = ?", (dup["item_key"],))
+                    conn.execute("DELETE FROM items WHERE item_key = ?", (dup["item_key"],))
+                    merged += 1
+        return merged
 
     # ---------------- Értesítési napló / napi limit ----------------
 
@@ -573,7 +703,11 @@ class Database:
     # ---------------- Elemek és futások ----------------
 
     def upsert_items(self, items: list[LegislativeItem], seen_at: str | None = None) -> tuple[int, int]:
-        """Elemek mentése, visszaadva az (új_db, frissült_db) párost."""
+        """Elemek mentése, visszaadva az (új_db, frissült_db) párost.
+
+        A mentés tartalom-alapú dedup kulccsal dolgozik: ha ugyanaz a jogszabály más
+        URL-en vagy másik forrásból érkezik, a meglévő sort frissíti (nem növeli a számot).
+        """
         now = seen_at or utc_now_iso()
         new_count = 0
         updated_count = 0
@@ -581,14 +715,47 @@ class Database:
         with self._lock, self._connect() as conn:
             for item in items:
                 item.summary = strip_nav_boilerplate(item.summary)
+                dedup_key = compute_dedup_key(
+                    item.title, item.document_ref, item.summary, item.source_id, item.url
+                )
                 existing = conn.execute(
                     """
-                    SELECT content_hash, first_seen_at, is_read, is_bookmarked, notes,
-                           summary, effective_date, effective_status, change_summary_json
+                    SELECT item_key, content_hash, first_seen_at, is_read, is_bookmarked, notes,
+                           summary, effective_date, effective_status, change_summary_json,
+                           relevance_score, last_seen_at
                     FROM items WHERE item_key = ?
                     """,
                     (item.item_key,),
                 ).fetchone()
+
+                # Ugyanaz a jogszabály más URL-en / másik forrásból: ne duplikáljunk.
+                # (A régi sor átveszi a friss adatokat, a szám nem nő.)
+                if existing is None and dedup_key:
+                    dup = conn.execute(
+                        """
+                        SELECT item_key, content_hash, first_seen_at, is_read, is_bookmarked,
+                               notes, summary, effective_date, effective_status,
+                               change_summary_json, relevance_score, last_seen_at
+                        FROM items WHERE dedup_key = ? ORDER BY first_seen_at ASC LIMIT 1
+                        """,
+                        (dedup_key,),
+                    ).fetchone()
+                    if dup is not None:
+                        existing = dup
+                        merged_into = dup["item_key"]
+                        item.item_key = merged_into
+                        conn.execute(
+                            "UPDATE items SET url = ?, source_id = ?, source_name = ?, "
+                            "jurisdiction = ?, dedup_key = ? WHERE item_key = ?",
+                            (
+                                item.url,
+                                item.source_id,
+                                item.source_name,
+                                item.jurisdiction,
+                                dedup_key,
+                                merged_into,
+                            ),
+                        )
 
                 if existing is None:
                     new_count += 1
@@ -603,9 +770,9 @@ class Database:
                             summary, published_at, document_ref, status_label,
                             effective_date, effective_status, change_summary_json, modules_json,
                             relevance_score, is_bill, categories_json, category_names_json,
-                            matched_keywords_json, content_hash, first_seen_at, last_seen_at,
+                            matched_keywords_json, content_hash, dedup_key, first_seen_at, last_seen_at,
                             is_new, is_updated, is_read, is_bookmarked, notes, raw_metadata_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, '', ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, '', ?)
                         """,
                         (
                             item.item_key,
@@ -628,6 +795,7 @@ class Database:
                             json.dumps(item.category_names, ensure_ascii=False),
                             json.dumps(item.matched_keywords, ensure_ascii=False),
                             item.content_hash,
+                            dedup_key,
                             now,
                             now,
                             json.dumps(item.raw_metadata, ensure_ascii=False),
@@ -685,6 +853,7 @@ class Database:
                             category_names_json = ?,
                             matched_keywords_json = ?,
                             content_hash = ?,
+                            dedup_key = ?,
                             last_seen_at = ?,
                             is_new = 0,
                             is_updated = ?,
@@ -711,6 +880,7 @@ class Database:
                             json.dumps(item.category_names, ensure_ascii=False),
                             json.dumps(item.matched_keywords, ensure_ascii=False),
                             item.content_hash,
+                            dedup_key,
                             now,
                             1 if item.is_updated else 0,
                             0 if item.is_updated else int(existing["is_read"]),
@@ -1337,6 +1507,34 @@ class Database:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM items")
             return cur.rowcount
+
+    def purge_old_items(self, retention_days: int) -> int:
+        """Lejárt tételek törlése, hogy az „Összes találat” szám ne hízzon a végtelenségig.
+
+        A ``retention_days`` napnál régebben nem látott (``last_seen_at``) tételeket törli,
+        kivéve a könyvjelzőzött (kiemelt) és megjegyzéssel ellátott tételeket – azok
+        megmaradnak, mert a felhasználó munkáját képviselik. 0 = soha nem töröl.
+        """
+        days = int(retention_days or 0)
+        if days <= 0:
+            return 0
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        with self._lock, self._connect() as conn:
+            keep_sql = (
+                "SELECT item_key FROM items WHERE last_seen_at < ? "
+                "AND is_bookmarked = 0 "
+                "AND item_key NOT IN (SELECT DISTINCT item_key FROM item_comments) "
+                "AND item_key NOT IN (SELECT item_key FROM user_item_states WHERE is_bookmarked = 1)"
+            )
+            keys = [r["item_key"] for r in conn.execute(keep_sql, (cutoff,)).fetchall()]
+            if not keys:
+                return 0
+            removed = 0
+            for key in keys:
+                conn.execute("DELETE FROM user_item_states WHERE item_key = ?", (key,))
+                conn.execute("DELETE FROM items WHERE item_key = ?", (key,))
+                removed += 1
+            return removed
 
     def reclassify_items(
         self,
